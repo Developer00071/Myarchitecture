@@ -1,0 +1,16 @@
+{
+  "SeedUsers": [
+    {
+      "Name": "Администратор",
+      "Email": "admin@myarchitecture.local",
+      "Password": "",
+      "Role": "Admin"
+    },
+    {
+      "Name": "Клиент",
+      "Email": "client@myarchitecture.local",
+      "Password": "",
+      "Role": "User"
+    }
+  ]
+}

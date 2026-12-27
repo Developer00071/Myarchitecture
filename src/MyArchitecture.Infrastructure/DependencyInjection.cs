@@ -24,6 +24,7 @@ public static class DependencyInjection
         services.AddScoped<ProjectService>();
         services.AddScoped<AccountService>();
         services.AddScoped<AdminService>();
+        services.AddScoped<AccountSeeder>();
         return services;
     }
 

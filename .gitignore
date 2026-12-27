@@ -8,6 +8,8 @@ node_modules/
 *.db-shm
 *.db-wal
 TestResults/
+# пароли начальных учётных записей
+src/MyArchitecture.Api/seed.json
 # собирается командой npm run build
 src/MyArchitecture.Api/wwwroot/
 .claude/settings.local.json

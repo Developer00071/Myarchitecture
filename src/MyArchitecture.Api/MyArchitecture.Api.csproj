@@ -11,4 +11,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- В файле пароли: на сервер его кладут вручную, если он там нужен. -->
+    <Content Update="seed.json" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+
 </Project>

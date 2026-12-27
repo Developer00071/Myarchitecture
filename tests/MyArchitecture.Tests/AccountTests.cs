@@ -55,6 +55,23 @@ public sealed class AccountTests : IDisposable
     }
 
     [Fact]
+    public async Task Seeder_creates_admin_and_client_once()
+    {
+        AccountSeeder Seeder() => new(new UserRepository(Db()), new PasswordHasher(), TimeProvider.System);
+        SeedUser[] seeds = [new("Клиент", "Client@example.com", "test-pass-1"), new("Админ", "admin@example.com", "test-pass-2", UserRole.Admin)];
+        Assert.Equal(["admin@example.com", "client@example.com"], await Seeder().SeedAsync(seeds, Ct));
+        Assert.Equal(UserRole.Admin, (await Accounts().LoginAsync("admin@example.com", "test-pass-2", null, Ct)).User!.Role);
+        var client = (await Accounts().LoginAsync("client@example.com", "test-pass-1", null, Ct)).User!;
+        Assert.Equal(UserRole.User, client.Role);
+
+        // Повторный запуск не возвращает старый пароль.
+        await Accounts().ChangePasswordAsync(client.Id, "test-pass-1", "test-pass-3", Ct);
+        Assert.Empty(await Seeder().SeedAsync(seeds, Ct));
+        Assert.Null((await Accounts().LoginAsync("client@example.com", "test-pass-3", null, Ct)).Error);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Seeder().SeedAsync([new("Имя", "new@example.com", "")], Ct));
+    }
+
+    [Fact]
     public async Task Guest_projects_move_to_the_account()
     {
         var guest = Guid.NewGuid();

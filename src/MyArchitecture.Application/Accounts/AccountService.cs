@@ -58,9 +58,9 @@ public sealed class AccountService(IUserRepository users, IProjectRepository pro
         return updated;
     }
 
-    private static bool IsStrong(string? password) => password is { Length: >= MinPasswordLength and <= MaxPasswordLength };
+    internal static bool IsStrong(string? password) => password is { Length: >= MinPasswordLength and <= MaxPasswordLength };
 
-    private static string? NormalizeEmail(string? email)
+    internal static string? NormalizeEmail(string? email)
     {
         var trimmed = email?.Trim().ToLowerInvariant();
         return trimmed is { Length: > 0 and <= 200 } && MailAddress.TryCreate(trimmed, out var parsed) && parsed.Address == trimmed && parsed.Host.Contains('.') ? trimmed : null;
