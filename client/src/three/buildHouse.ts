@@ -66,7 +66,7 @@ export function buildHouse(project: Project): HouseModel {
   if (isHouse) drawRoof(roofBatch, project)
   const roof = roofBatch.build(materials)
   const signs = createSigns(building)
-  for (const level of levels) level.body.add(...signs.of(level.index))
+  for (const level of levels) for (const sign of signs.of(level.index)) level.body.add(sign)
   const siteBatch = new Batch()
   if (site) drawSite(siteBatch, project, colliders)
   else drawCity(siteBatch, project, groundY)

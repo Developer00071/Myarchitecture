@@ -72,7 +72,7 @@ function Stage({ project, view, evening = false, walk = null, selectedRoom = nul
       {walk
         ? <WalkControls project={project} house={house} target={walk} onMove={onMove ?? (() => {})} />
         : <Orbit project={project} house={house} view={view} selectedRoom={selectedRoom} turntable={turntable} shift={shift} />}
-      {!walk && level?.rooms.map((room) => (
+      {!walk && !turntable && level?.rooms.map((room) => (
         <Html key={room.id} center position={[room.bounds.x + room.bounds.width / 2, level.elevation + 1.3, room.bounds.z + room.bounds.depth / 2]} zIndexRange={[5, 0]}>
           <button className={`room-tag${room.id === selectedRoom ? ' is-selected' : ''}`} onClick={() => onPickRoom?.(room)}>
             {room.name}<b>{room.area.toLocaleString('ru-RU')} м²</b>
@@ -172,7 +172,7 @@ function Orbit({ project, house, view, selectedRoom, turntable, shift }: { proje
     const position = target.clone()
     if (room) position.add(new THREE.Vector3(1.5, 9, 7))
     else if (view === 'all') position.add(new THREE.Vector3(-0.62, 0.52, 1.12).multiplyScalar(span * (turntable ? 1.45 : site ? 1.18 : 1.35)))
-    else position.add(new THREE.Vector3(-0.12, 1.3, 0.78).multiplyScalar(span * 1.12))
+    else position.add(new THREE.Vector3(-0.12, 1.3, 0.78).multiplyScalar(span * (turntable ? 1.7 : 1.12)))
     goal.current = { target, position }
     if (camera.position.length() < 0.01 || Math.abs(camera.position.y - 1.62) < 0.2 || !controls.current?.target.lengthSq()) {
       camera.position.copy(position)

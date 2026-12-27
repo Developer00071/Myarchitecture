@@ -9,5 +9,6 @@ function write(key: string, value: unknown) {
 
 export const recentProjects = () => read<Recent[]>('recent', [])
 export const rememberProject = ({ id, title }: Recent) => write('recent', [{ id, title }, ...recentProjects().filter((r) => r.id !== id)].slice(0, 6))
+export const forgetProject = (id: string) => write('recent', recentProjects().filter((r) => r.id !== id))
 export const readSetting = <T,>(key: string, fallback: T) => read(key, fallback)
 export const writeSetting = write

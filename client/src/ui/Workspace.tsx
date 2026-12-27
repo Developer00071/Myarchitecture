@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { HouseScene, type View } from '../three/HouseScene'
 import type { WalkState } from '../three/WalkControls'
 import { destination, stairsOf } from '../phrases'
-import type { ProjectResult, Room } from '../types'
+import { Link } from '../router'
+import type { Account, ProjectResult, Room } from '../types'
 import { AddTab, DesignTab, EstimateTab, RoomsTab } from './Tabs'
 import { SitePlan } from './SitePlan'
 import { Icon } from './Icon'
@@ -13,12 +14,12 @@ import { VoiceInput } from './VoiceInput'
 type Tab = 'plan' | 'rooms' | 'estimate' | 'design' | 'add'
 const TABS: [Tab, string][] = [['plan', 'План'], ['rooms', 'Комнаты'], ['estimate', 'Смета'], ['design', 'Дизайн'], ['add', 'Добавить']]
 
-export function Workspace({ result, busy, error, onSubmit, onHome, speaking, onSpeak, voiceOn, onToggleVoice }: {
-  result: ProjectResult; busy: string | null; error: string | null
-  onSubmit: (text: string) => void; onHome: () => void
+export function Workspace({ result, user, busy, error, onSubmit, onCopy, speaking, onSpeak, voiceOn, onToggleVoice }: {
+  result: ProjectResult; user: Account | null; busy: string | null; error: string | null
+  onSubmit: (text: string) => void; onCopy: () => void
   speaking: boolean; onSpeak: () => void; voiceOn: boolean; onToggleVoice: () => void
 }) {
-  const { project } = result
+  const { project, canEdit } = result
   const [tab, setTab] = useState<Tab>('plan')
   const [view, setView] = useState<View>('all')
   const [siteShown, setSiteShown] = useState(false)
@@ -68,7 +69,8 @@ export function Workspace({ result, busy, error, onSubmit, onHome, speaking, onS
   const handle = (text: string) => {
     const goal = destination(text, project)
     setNotice(goal && 'missing' in goal ? goal.missing : null)
-    if (!goal) onSubmit(text)
+    if (!goal && !canEdit) setNotice('Этот проект создал другой человек. Сохраните себе копию и меняйте её.')
+    else if (!goal) onSubmit(text)
     else if ('room' in goal) enter(goal.room?.id ?? null)
   }
 
@@ -87,12 +89,16 @@ export function Workspace({ result, busy, error, onSubmit, onHome, speaking, onS
         <>
           <aside className="panel" aria-label="Проект">
             <header className="panel-head">
-              <button className="wordmark" onClick={onHome}>MyArchitecture</button>
+              <div className="panel-nav">
+                <Link to="/" className="wordmark">MyArchitecture</Link>
+                {user ? <Link to="/my" className="quiet">Мои проекты</Link> : <Link to="/login" className="quiet">Войти и сохранить</Link>}
+              </div>
               <h1>{project.title}</h1>
               <div className="panel-tools">
                 <button className="quiet" onClick={onSpeak}><Icon name={speaking ? 'stop' : 'sound'} />{speaking ? 'Остановить' : 'Рассказать вслух'}</button>
                 <button className="quiet" onClick={onToggleVoice} aria-pressed={voiceOn}><Icon name={voiceOn ? 'sound' : 'mute'} />{voiceOn ? 'Голос включён' : 'Голос выключен'}</button>
               </div>
+              {!canEdit && <div className="foreign"><p>Это чужой проект. Чтобы менять его, сохраните копию.</p><button className="small" disabled={!!busy} onClick={onCopy}>Сохранить копию</button></div>}
             </header>
             <div className="tabs" role="tablist">
               {TABS.map(([key, label]) => <button key={key} role="tab" aria-selected={tab === key} onClick={() => setTab(key)}>{label}</button>)}
@@ -120,7 +126,8 @@ export function Workspace({ result, busy, error, onSubmit, onHome, speaking, onS
               {tab === 'rooms' && <RoomsTab project={project} selected={selected} onPick={pick} onEnter={enter} />}
               {tab === 'estimate' && <EstimateTab project={project} />}
               {tab === 'design' && <DesignTab project={project} />}
-              {tab === 'add' && <AddTab project={project} busy={!!busy} error={error} onSubmit={onSubmit} />}
+              {tab === 'add' && !canEdit && <p>Добавлять комнаты и постройки можно в своей копии проекта.</p>}
+              {tab === 'add' && canEdit && <AddTab project={project} busy={!!busy} error={error} onSubmit={onSubmit} />}
             </div>
           </aside>
 
@@ -135,7 +142,7 @@ export function Workspace({ result, busy, error, onSubmit, onHome, speaking, onS
 
           <div className="scene-bottom">
             <button className="enter" onClick={() => (selected || view === 'all' ? enter(selected) : enterLevel(view))}><Icon name="walk" />{selectedRoom ? `Зайти: ${selectedRoom.name.toLowerCase()}` : view === 'all' || !project.building.staircase ? 'Зайти внутрь' : `Зайти: ${planLevel.name.toLowerCase()}`}</button>
-            <VoiceInput busy={busy} error={notice ?? error} placeholder="Что изменить? Например: добавь бассейн" action="Изменить" onSubmit={handle} />
+            <VoiceInput busy={busy} error={notice ?? error} placeholder={canEdit ? 'Что изменить? Например: добавь бассейн' : 'Куда пройти? Например: покажи кухню'} action={canEdit ? 'Изменить' : 'Показать'} onSubmit={handle} />
           </div>
         </>
       )}

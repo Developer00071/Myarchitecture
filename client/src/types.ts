@@ -39,4 +39,12 @@ export interface Project {
   brief: { kind: 'House' | 'Apartment'; apartmentFloor: number | null; features: string[]; wallMaterial: string; placements: { type: RoomType; level: number; count: number | null }[] }
   building: Building; site: Site | null; design: Design; estimate: Estimate; notes: string[]
 }
-export interface ProjectResult { project: Project; narration: string }
+export interface ProjectResult { project: Project; narration: string; canEdit: boolean }
+export interface ProjectSummary { id: string; title: string; updatedAt: string }
+export interface Account { id: string; name: string; email: string; isAdmin: boolean }
+export interface AccountState { user: Account | null; isFirst: boolean }
+export interface AdminOverview {
+  projectsThisWeek: number
+  users: { id: string; name: string; email: string; role: 'User' | 'Admin'; isBlocked: boolean; createdAt: string; projects: number }[]
+  projects: { id: string; title: string; updatedAt: string; owner: string | null }[]
+}
