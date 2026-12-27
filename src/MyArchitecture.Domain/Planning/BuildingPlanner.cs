@@ -16,7 +16,7 @@ public sealed class BuildingPlanner
     private const double LevelHeight = 3.0;
     private const int MaxFloors = 4;
 
-    private sealed record RoomSpec(RoomType Type, string Name, double Min, double Target, double Max, int Level, bool Front, bool Optional);
+    private sealed record RoomSpec(RoomType Type, string Name, double Min, double Target, double Max, int Level, bool Front, bool Optional, bool Pinned = false);
 
     private sealed class LevelDraft
     {
@@ -43,6 +43,12 @@ public sealed class BuildingPlanner
         public double FrontDepth => WallBuilder.Snap(Depth - FrontZ);
         public double RowLength => WallBuilder.Snap(Width - EndWidth);
     }
+
+    private static readonly HashSet<Feature> HouseOnly =
+    [
+        Feature.Basement, Feature.Attic, Feature.Terrace, Feature.Garage, Feature.Pool, Feature.Jacuzzi, Feature.Fountain, Feature.Gazebo,
+        Feature.Barbecue, Feature.Garden, Feature.Playground, Feature.SportsCourt, Feature.Parking, Feature.YardSauna, Feature.SolarPanels
+    ];
 
     private readonly DesignBrief _brief;
     private readonly List<string> _notes = [];
@@ -75,6 +81,7 @@ public sealed class BuildingPlanner
         var drafts = Arrange(area / _levelsAbove, areaIsFixed, specs);
         var building = Assemble(drafts);
         CheckRoomAreas(building);
+        CheckRoomLevels(building);
         return new PlanResult(building, _isHouse ? BuildSite() : null, _notes);
     }
 
@@ -96,7 +103,7 @@ public sealed class BuildingPlanner
         var area = b.TotalArea ?? 0;
         if (b.TotalArea is null)
         {
-            var byLand = Math.Clamp((b.LandSotkas ?? 6) * 100 * 0.2, 64, 190) * _levelsAbove;
+            var byLand = Math.Clamp((b.LandSotkas ?? 6) * 100 * 0.2, 64, 150) * _levelsAbove;
             area = Math.Max(byLand, 50 + 26 * wantedRooms);
         }
 
@@ -157,9 +164,8 @@ public sealed class BuildingPlanner
         if (b.TotalArea is null) _notes.Add($"Вы не назвали площадь квартиры. Взяли {area:0} м².");
         var limited = Math.Clamp(area, _levelsAbove > 1 ? 104 : 26, 320 * _levelsAbove);
         if (Math.Abs(limited - area) > 0.5) _notes.Add($"Площадь {area:0} м² изменена до {limited:0} м², иначе планировка не складывается.");
-        if (b.Wants(Feature.Basement) || b.Wants(Feature.Garage) || b.Wants(Feature.Pool) || b.Wants(Feature.Terrace)
-            || b.Wants(Feature.Gazebo) || b.Wants(Feature.Garden) || b.Wants(Feature.Attic))
-            _notes.Add("Подвал, гараж, бассейн, терраса и сад бывают только у дома, в план квартиры они не вошли.");
+        if (b.Features.Any(HouseOnly.Contains))
+            _notes.Add("Подвал, гараж, терраса и всё, что стоит во дворе, бывают только у дома. В план квартиры они не вошли.");
         return (limited, b.TotalArea is not null);
     }
 
@@ -179,6 +185,8 @@ public sealed class BuildingPlanner
         var back = (depth - hall) * 0.46;
         if (HasStairs) back = Math.Clamp(back, 3.2, 5);
         var end = Math.Clamp(width * 0.38, Math.Min(3.1, width * 0.5), 8);
+        // В студии одна комната и для сна, и для гостей, поэтому ей достаётся большая часть площади.
+        if (!_isHouse && !HasStairs && (_brief.Bedrooms ?? _brief.Rooms - 1 ?? (footprint < 40 ? 0 : 1)) == 0) end = Math.Max(end, width - 2.7);
         if (_brief.RoomAreas.TryGetValue(RoomType.Living, out var living))
             end = Math.Clamp(living / (depth - back), end * 0.8, width * 0.52);
 
@@ -232,16 +240,18 @@ public sealed class BuildingPlanner
         _basementMain = RoomType.Lounge;
         foreach (var (feature, type) in wishes.Where(w => b.Wants(w.Feature)))
         {
+            var pinned = b.RoomLevels.TryGetValue(type, out var place) && _isHouse;
             // В торцевом блоке верхнего этажа гардеробная уже есть.
-            if (type == RoomType.Wardrobe && _suites > 0) continue;
+            if (type == RoomType.Wardrobe && _suites > 0 && !pinned) continue;
             var belongsBelow = type is RoomType.Gym or RoomType.Cinema or RoomType.GameRoom or RoomType.Sauna or RoomType.Laundry or RoomType.Pantry;
             // Самое большое пожелание занимает торцевой блок подвала.
-            if (_basement && _basementMain == RoomType.Lounge && type is (RoomType.Gym or RoomType.Cinema or RoomType.GameRoom))
+            if (_basement && (!pinned || place < 0) && _basementMain == RoomType.Lounge && type is (RoomType.Gym or RoomType.Cinema or RoomType.GameRoom))
             {
                 _basementMain = type;
                 continue;
             }
-            specs.Add(Spec(type, _basement && belongsBelow ? -1 : 0));
+            var level = pinned ? Math.Clamp(place, _basement ? -1 : 0, upper) : _basement && belongsBelow ? -1 : 0;
+            specs.Add(Spec(type, level) with { Pinned = pinned });
         }
         if (_isHouse) specs.Add(Spec(RoomType.Boiler, _basement ? -1 : 0, optional: true));
 
@@ -263,7 +273,7 @@ public sealed class BuildingPlanner
     private List<LevelDraft> Arrange(double footprint, bool areaIsFixed, List<RoomSpec> specs)
     {
         _frame = MakeFrame(footprint);
-        var ordered = specs.OrderBy(s => s.Optional).ThenByDescending(s => s.Type is RoomType.Bathroom).ThenByDescending(s => s.Min).ToList();
+        var ordered = specs.OrderBy(s => s.Optional).ThenByDescending(s => s.Type is RoomType.Bathroom).ThenByDescending(s => s.Pinned).ThenByDescending(s => s.Min).ToList();
         while (true)
         {
             var drafts = CreateDrafts();
@@ -332,6 +342,13 @@ public sealed class BuildingPlanner
                 if (row.Sum(MaxWidth) >= length) break;
                 if (Refused(type) || all.Any(d => d.Front.Concat(d.Back).Any(r => r.Type == type))) continue;
                 draft.TryAdd(Spec(type, draft.Index), front);
+            }
+            // Длинный ряд добираем жилыми комнатами, иначе раздуются санузлы и кладовые.
+            RoomType[] spacious = draft.Index < 0 ? [RoomType.Workshop, RoomType.GameRoom] : [RoomType.Lounge, RoomType.Library, RoomType.Office, RoomType.GuestRoom];
+            foreach (var type in spacious.OrderBy(t => all.Count(d => d.Front.Concat(d.Back).Any(r => r.Type == t))))
+            {
+                if (row.Sum(MaxWidth) >= length) break;
+                if (!Refused(type)) draft.TryAdd(Spec(type, draft.Index), front);
             }
             if (row.Count == 0) row.Add(Spec(length < 2.6 ? RoomType.Pantry : RoomType.Lounge, draft.Index));
         }
@@ -591,6 +608,17 @@ public sealed class BuildingPlanner
         }
     }
 
+    private void CheckRoomLevels(Building building)
+    {
+        if (!_isHouse) return;
+        foreach (var (type, wanted) in _brief.RoomLevels)
+        {
+            var levels = building.Levels.Where(l => l.Rooms.Any(r => r.Type == type)).ToList();
+            if (levels.Count == 0 || levels.Any(l => l.Index == wanted)) continue;
+            _notes.Add($"{RoomCatalog.For(type).Name}: просили {(wanted < 0 ? "в подвале" : $"на {wanted + 1} этаже")}, но там нет места. Комната здесь: {levels[0].Name.ToLowerInvariant()}.");
+        }
+    }
+
     // ───── Участок ─────
 
     private Site BuildSite()
@@ -609,7 +637,11 @@ public sealed class BuildingPlanner
         (Feature Feature, SiteItemType Type, string Name, double Width, double Depth, double AtX, double AtZ)[] wishes =
         [
             (Feature.Pool, SiteItemType.Pool, "Бассейн", 8, 4, 0.55, 0.25),
+            (Feature.SportsCourt, SiteItemType.SportsCourt, "Спортплощадка", 12, 7, 0.5, 1),
+            (Feature.Jacuzzi, SiteItemType.Jacuzzi, "Джакузи", 2.4, 2.4, 0.2, 0.1),
+            (Feature.YardSauna, SiteItemType.Sauna, "Баня", 5, 4, 0.9, 0.7),
             (Feature.Gazebo, SiteItemType.Gazebo, "Беседка", 4, 4, 0.1, 0.8),
+            (Feature.Fountain, SiteItemType.Fountain, "Фонтан", 2.6, 2.6, 0.8, 0.2),
             (Feature.Barbecue, SiteItemType.Barbecue, "Зона барбекю", 2.6, 2, 0.35, 0.8),
             (Feature.Playground, SiteItemType.Playground, "Детская площадка", 5, 4, 0.9, 0.5),
             (Feature.Garden, SiteItemType.Garden, "Сад и огород", 6, 5, 0.9, 1)
@@ -618,11 +650,24 @@ public sealed class BuildingPlanner
 
         var spare = length - f.Depth - _terraceDepth;
         var front = Math.Clamp(spare * (wanted.Count > 0 ? 0.25 : 0.4), 1, 9);
+        var parking = _brief.Wants(Feature.Parking);
+        // Машине нужно место между домом и улицей.
+        if (parking) front = Math.Max(front, Math.Min(ParkingLength + 1.2, spare - 1));
         var plot = new Rect(Math.Round(-(frontage - built) / 2, 2), Math.Round(f.Depth + front - length, 2), Math.Round(frontage, 2), Math.Round(length, 2));
 
         var house = new Rect(-1, -1 - _terraceDepth, built + 2, f.Depth + _terraceDepth + 20);
         var items = new List<SiteItem>();
         var skipped = new List<string>();
+        if (parking)
+        {
+            if (FindParking(plot, built) is { } place)
+            {
+                items.Add(new SiteItem(SiteItemType.Parking, "Парковка", place));
+                var fits = (int)Math.Round(place.Width / ParkingWidth);
+                if (fits < _brief.ParkingCars) _notes.Add($"На парковку помещается машин: {fits}, а не {_brief.ParkingCars}.");
+            }
+            else skipped.Add("парковка");
+        }
         foreach (var wish in wanted)
         {
             var goalX = plot.X + plot.Width * wish.AtX;
@@ -635,6 +680,29 @@ public sealed class BuildingPlanner
         }
         if (skipped.Count > 0) _notes.Add($"Во дворе не хватило места: {string.Join(", ", skipped)}.");
         return new Site(Math.Round(_land, 2), plot, !_brief.Refuses(Feature.Fence), items);
+    }
+
+    private const double ParkingWidth = 2.7;
+    private const double ParkingLength = 5.2;
+
+    /// <summary>Парковка примыкает к улице и не перекрывает дорожку к двери и въезд в гараж.</summary>
+    private Rect? FindParking(Rect plot, double built)
+    {
+        var f = _frame;
+        var door = f.EndWidth + f.EntranceWidth / 2;
+        var z = Math.Round(plot.Bottom - ParkingLength - 0.2, 2);
+        List<Rect> busy = [new(-0.8, -50, built + 1.6, 50 + f.Depth + 0.8), new(door - 1.3, f.Depth, 2.6, 50)];
+        if (_garageWidth > 0) busy.Add(new Rect(f.Width, f.Depth, _garageWidth, 50));
+        for (var cars = _brief.ParkingCars; cars > 0; cars--)
+        {
+            var width = Math.Round(cars * ParkingWidth, 2);
+            for (var x = plot.X + 0.4; x + width <= plot.Right - 0.4; x += 0.25)
+            {
+                var spot = new Rect(Math.Round(x, 2), z, width, ParkingLength);
+                if (z > plot.Z && !busy.Any(b => spot.Overlaps(b))) return spot;
+            }
+        }
+        return null;
     }
 
     private static Rect? FindSpot(Rect plot, Rect house, List<SiteItem> items, double width, double depth, double goalX, double goalZ)

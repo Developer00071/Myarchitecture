@@ -55,7 +55,7 @@ public sealed record Building(
     public double LivingArea => Math.Round(Rooms.Where(r => !r.IsOutdoor && r.Type != RoomType.Garage).Sum(r => r.Bounds.Area));
 }
 
-public enum SiteItemType { Pool, Gazebo, Barbecue, Garden, Playground }
+public enum SiteItemType { Pool, Gazebo, Barbecue, Garden, Playground, Jacuzzi, Fountain, SportsCourt, Parking, Sauna }
 
 public sealed record SiteItem(SiteItemType Type, string Name, Rect Bounds);
 

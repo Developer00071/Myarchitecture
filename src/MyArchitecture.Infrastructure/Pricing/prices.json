@@ -59,6 +59,11 @@
     "gazebo": { "name": "Беседка", "unit": "м²", "priceUsd": 130 },
     "barbecue": { "name": "Мангальная зона", "unit": "шт", "priceUsd": 850 },
     "playground": { "name": "Детская площадка", "unit": "шт", "priceUsd": 1300 },
+    "yardSauna": { "name": "Баня во дворе", "unit": "м²", "priceUsd": 420 },
+    "jacuzzi": { "name": "Уличное джакузи", "unit": "шт", "priceUsd": 4200 },
+    "fountain": { "name": "Фонтан", "unit": "шт", "priceUsd": 1900 },
+    "sportsCourt": { "name": "Спортплощадка", "unit": "м²", "priceUsd": 30 },
+    "parking": { "name": "Парковка с навесом", "unit": "м²", "priceUsd": 55 },
     "garden": { "name": "Озеленение", "unit": "м²", "priceUsd": 10 },
     "fence": { "name": "Забор", "unit": "м", "priceUsd": 42 },
     "paving": { "name": "Мощение", "unit": "м²", "priceUsd": 16 }

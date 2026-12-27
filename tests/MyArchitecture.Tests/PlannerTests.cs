@@ -105,6 +105,13 @@ public class PlannerTests
     });
 
     [Fact]
+    public void Service_rooms_stay_small() => ForEach((_, plan) =>
+    {
+        var huge = plan.Building.Rooms.FirstOrDefault(r => r.Type is (RoomType.Bathroom or RoomType.Laundry or RoomType.Pantry or RoomType.Boiler) && r.Area > 18);
+        if (huge is not null) throw new Exception($"{huge.Name}: {huge.Area} м²");
+    });
+
+    [Fact]
     public void House_and_yard_fit_the_plot() => ForEach((brief, plan) =>
     {
         if (plan.Site is not { } site) return;
@@ -132,6 +139,37 @@ public class PlannerTests
             Assert.Contains(type, types);
         Assert.Equal(-1, plan.Building.Levels[0].Index);
         Assert.Contains(plan.Site!.Items, i => i.Type == SiteItemType.Pool);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void Room_stands_on_the_requested_level(int level)
+    {
+        foreach (var (feature, type) in new[] { (Feature.Sauna, RoomType.Sauna), (Feature.Gym, RoomType.Gym), (Feature.Office, RoomType.Office) })
+        {
+            var building = BuildingPlanner.Plan(new DesignBrief
+            {
+                LandSotkas = 8, Floors = 2, Features = [Feature.Basement, feature], RoomLevels = new Dictionary<RoomType, int> { [type] = level }
+            }).Building;
+            Assert.Equal(level, building.Levels.Single(l => l.Rooms.Any(r => r.Type == type)).Index);
+        }
+    }
+
+    [Fact]
+    public void Yard_extras_are_placed_and_parking_faces_the_street()
+    {
+        var site = BuildingPlanner.Plan(new DesignBrief
+        {
+            LandSotkas = 12, Floors = 2, ParkingCars = 3,
+            Features = [Feature.Garage, Feature.Parking, Feature.Pool, Feature.Jacuzzi, Feature.Fountain, Feature.SportsCourt]
+        }).Site!;
+        Assert.Equal(5, site.Items.Count);
+        var parking = site.Items.Single(i => i.Type == SiteItemType.Parking).Bounds;
+        Assert.InRange(site.Plot.Bottom - parking.Bottom, 0, 0.5);
+        for (var i = 0; i < site.Items.Count; i++)
+            for (var j = i + 1; j < site.Items.Count; j++) Assert.False(site.Items[i].Bounds.Overlaps(site.Items[j].Bounds));
     }
 
     [Theory]

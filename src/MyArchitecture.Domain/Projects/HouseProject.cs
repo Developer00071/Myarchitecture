@@ -50,6 +50,6 @@ public sealed record HouseProject
     }
 
     private static string TitleFor(DesignBrief brief, PlanResult plan) => brief.Kind == PropertyKind.Apartment
-        ? $"Квартира {plan.Building.LivingArea:0} м²"
+        ? $"Квартира {plan.Building.LivingArea:0} м²" + (brief.ApartmentFloor is { } floor ? $", {floor} этаж" : "")
         : $"Дом {plan.Building.LivingArea:0} м² на {plan.Site!.Sotkas:0.#} сот.";
 }

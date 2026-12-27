@@ -87,6 +87,45 @@ public class BriefParserTests
     }
 
     [Fact]
+    public void Reads_yard_extras()
+    {
+        var brief = Parse("10 соток, гараж на одну машину, парковка на три машины, джакузи, фонтан и спортплощадка");
+        Assert.Equal([Feature.Garage, Feature.Jacuzzi, Feature.Fountain, Feature.SportsCourt, Feature.Parking], brief.Features);
+        Assert.Equal((1, 3), (brief.GarageCars, brief.ParkingCars));
+        Assert.Contains(Feature.Parking, Parse("dobav parkovku, sauna i basein", brief).Features);
+    }
+
+    [Theory]
+    [InlineData("6 соток, сауна в подвале", RoomType.Sauna, -1)]
+    [InlineData("6 соток два этажа сауна в подвале кабинет на втором этаже", RoomType.Sauna, -1)]
+    [InlineData("6 соток два этажа сауна в подвале кабинет на втором этаже", RoomType.Office, 1)]
+    [InlineData("8 соток, в подвале сауна и спортзал, на первом этаже кабинет", RoomType.Gym, -1)]
+    [InlineData("8 соток, в подвале сауна и спортзал, на первом этаже кабинет", RoomType.Office, 0)]
+    [InlineData("8 соток, сауна и спортзал в подвале", RoomType.Sauna, -1)]
+    [InlineData("8 соток, подвал со спортзалом", RoomType.Gym, -1)]
+    [InlineData("6 sotok, sauna v podvale", RoomType.Sauna, -1)]
+    [InlineData("6 sotok, dva etazha, sauna na vtorom etazhe", RoomType.Sauna, 1)]
+    public void Reads_where_a_room_should_stand(string text, RoomType room, int level)
+    {
+        var brief = Parse(text);
+        Assert.Equal(level, brief.RoomLevels[room]);
+        Assert.Equal(level < 0 || text.Contains("подвал"), brief.Features.Contains(Feature.Basement));
+    }
+
+    [Fact]
+    public void Sauna_moves_between_basement_and_yard()
+    {
+        var inside = Parse("6 соток, сауна в подвале");
+        var yard = Parse("баня во дворе", inside);
+        Assert.Contains(Feature.YardSauna, yard.Features);
+        Assert.DoesNotContain(Feature.Sauna, yard.Features);
+        var back = Parse("сауна на первом этаже", yard);
+        Assert.DoesNotContain(Feature.YardSauna, back.Features);
+        Assert.Equal(0, back.RoomLevels[RoomType.Sauna]);
+        Assert.DoesNotContain(Feature.YardSauna, Parse("убери баню", yard).Features);
+    }
+
+    [Fact]
     public void Refinement_changes_only_what_was_said()
     {
         var first = Parse("6 соток, два этажа, три спальни, гараж");

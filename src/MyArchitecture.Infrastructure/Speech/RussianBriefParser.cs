@@ -17,6 +17,10 @@ public sealed class RussianBriefParser : IBriefParser
         (Feature.Balcony, @"\b(?:балкон|лоджи)"),
         (Feature.Garage, @"\bгараж"),
         (Feature.Pool, @"\bбасс?ейн"),
+        (Feature.Jacuzzi, @"\b(?:джакуз|гидромассаж)"),
+        (Feature.Fountain, @"\bфонтан"),
+        (Feature.SportsCourt, @"\b(?:спорт\w* ?площадк|баскетбол|футбол|волейбол|теннисн|корт\b|турник|воркаут)"),
+        (Feature.Parking, @"\b(?:парков|паркинг|стоянк|навес\w* для (?:машин|авто))"),
         (Feature.Gazebo, @"\b(?:бес[ея]дк|т[ао]пчан)"),
         (Feature.Barbecue, @"\b(?:мангал|барбекю|гриль|тандыр)"),
         (Feature.Garden, @"(?<!зимн\w+ )(?:\bсад(?:ом|а|ик\w*|у)?\b|\bогород|\bдеревь|\bгрядк|\bтеплиц)"),
@@ -64,6 +68,17 @@ public sealed class RussianBriefParser : IBriefParser
         (RoomType.ChildrenRoom, @"детск(?:ая|ую|ой)"), (RoomType.Office, @"кабинет(?:ом)?"), (RoomType.GuestRoom, @"гостев(?:ая|ую|ой)"),
         (RoomType.Gym, @"спортзал(?:ом)?"), (RoomType.Cinema, @"кинозал(?:ом)?"), (RoomType.Bathroom, @"ванн(?:ая|ую|ой)|санузел"), (RoomType.Sauna, @"саун(?:а|у|ой)")
     ];
+
+    /// <summary>Дополнения, которые являются комнатами: им можно назвать этаж.</summary>
+    private static readonly Dictionary<Feature, RoomType> FeatureRooms = new()
+    {
+        [Feature.Sauna] = RoomType.Sauna, [Feature.Gym] = RoomType.Gym, [Feature.Cinema] = RoomType.Cinema, [Feature.GameRoom] = RoomType.GameRoom,
+        [Feature.Office] = RoomType.Office, [Feature.Library] = RoomType.Library, [Feature.GuestRoom] = RoomType.GuestRoom, [Feature.PrayerRoom] = RoomType.PrayerRoom,
+        [Feature.WinterGarden] = RoomType.WinterGarden, [Feature.Laundry] = RoomType.Laundry, [Feature.Pantry] = RoomType.Pantry, [Feature.Wardrobe] = RoomType.Wardrobe
+    };
+
+    private const int Yard = int.MaxValue;
+    private const string Places = @"(?<yard>\bво дворе|\bна улице|\bна участке|\bотдельн\w*)|(?<below>\bв[о]? (?:самом )?(?:подв[ао]л|цокол|погреб)\w*(?: этаж\w*)?|\bподв[ао]л\w*(?= со? ))|\bна (?<floor>\d+)-й этаж\w*";
 
     private const string Number = @"(\d+(?:\.\d+)?)";
     private const string SquareMeters = @"\s*(?:квадрат\w*|кв\b(?: м\w*)?|м2|м²|метр\w* квадратн\w*)";
@@ -138,7 +153,10 @@ public sealed class RussianBriefParser : IBriefParser
         if (Count(s, @"(?:санузл\w*|сан узл\w*|туалет\w*|ванн\w*)", previous?.Bathrooms) is { } baths) Set(b => b with { Bathrooms = Math.Max(1, baths) });
         if (Find(s, @"\b(\d+) (?:человек|чел\b)") is { } people && brief.Bedrooms is null && brief.Rooms is null)
             Set(b => b with { Bedrooms = Math.Clamp((int)people - 1, 1, 8) });
-        if (Find(s, @"\b(\d+) (?:машин|авто)") is { } cars) Set(b => b with { GarageCars = (int)Math.Clamp(cars, 1, 2) });
+        // «Гараж на 1 машину и парковка на 3 машины»: числа относятся к разным местам.
+        const string parkingCars = @"\b(?:парков|паркинг|стоянк)\w*(?: [^\d\s,]+){0,2} (\d+) (?:машин|авто)";
+        if (Find(s, parkingCars) is { } parked) Set(b => b with { ParkingCars = (int)Math.Clamp(parked, 1, 4) });
+        if (Find(Regex.Replace(s, parkingCars, ""), @"\b(\d+) (?:машин|авто)") is { } cars) Set(b => b with { GarageCars = (int)Math.Clamp(cars, 1, 2) });
 
         // ── Стиль и материалы
         foreach (var (style, pattern) in Styles)
@@ -155,12 +173,65 @@ public sealed class RussianBriefParser : IBriefParser
             var refused = IsRefused(s, pattern);
             Set(b => b with
             {
-                Features = refused ? [.. b.Features.Where(f => f != feature)] : [.. b.Features.Union([feature])],
+                Features = refused ? [.. b.Features.Where(f => f != feature && !(feature == Feature.Sauna && f == Feature.YardSauna))] : [.. b.Features.Union([feature])],
                 Excluded = refused ? [.. b.Excluded.Union([feature])] : [.. b.Excluded.Where(f => f != feature)]
             });
         }
 
+        if (!apartment) PlaceRooms(s, Set);
+        if (brief.Refuses(Feature.Basement) && brief.RoomLevels.Values.Any(l => l < 0))
+            brief = brief with { RoomLevels = brief.RoomLevels.Where(p => p.Value >= 0).ToDictionary() };
+
         return found ? brief : null;
+    }
+
+    /// <summary>«Сауна в подвале», «в подвале сауна и спортзал», «кабинет на втором этаже», «баня во дворе».</summary>
+    private static void PlaceRooms(string s, Action<Func<DesignBrief, DesignBrief>> set)
+    {
+        foreach (var clause in s.Split(','))
+        {
+            var places = Regex.Matches(clause, Places).ToList();
+            var rooms = Features.Where(f => FeatureRooms.ContainsKey(f.Feature)).Select(f => (f.Feature, Match: Regex.Match(clause, f.Pattern), f.Pattern))
+                .Where(r => r.Match.Success && !IsRefused(clause, r.Pattern)).OrderBy(r => r.Match.Index).ToList();
+            foreach (var room in rooms)
+            {
+                var at = room.Match.Index;
+                var before = places.LastOrDefault(p => p.Index < at);
+                var after = places.FirstOrDefault(p => p.Index > at);
+                if (after is not null)
+                {
+                    // Место после другой комнаты относится к обеим, только если они соединены союзом «и».
+                    var between = clause[at..after.Index];
+                    if (rooms.Any(r => r.Match.Index > at && r.Match.Index < after.Index) && !between.Contains(" и ")) after = null;
+                }
+                // Если фраза начинается с места («в подвале сауна…»), дальше идёт перечисление того, что там стоит.
+                var placeFirst = places.Count > 0 && places[0].Index < rooms[0].Match.Index;
+                var place = placeFirst ? before ?? after : after ?? before;
+                if (place is null) continue;
+
+                var level = place.Groups["yard"].Success ? Yard : place.Groups["below"].Success ? -1 : (int)Value(place, "floor") - 1;
+                set(b => Move(b, room.Feature, level));
+            }
+        }
+    }
+
+    private static DesignBrief Move(DesignBrief brief, Feature feature, int level)
+    {
+        var type = FeatureRooms[feature];
+        var levels = brief.RoomLevels.Where(p => p.Key != type).ToDictionary();
+        if (level == Yard)
+            return feature == Feature.Sauna
+                ? brief with { RoomLevels = levels, Features = [.. brief.Features.Where(f => f != Feature.Sauna).Union([Feature.YardSauna])] }
+                : brief;
+
+        levels[type] = level;
+        return brief with
+        {
+            RoomLevels = levels,
+            Features = [.. brief.Features.Where(f => f != Feature.YardSauna || feature != Feature.Sauna).Union(level < 0 ? [Feature.Basement] : [])],
+            Excluded = level < 0 ? [.. brief.Excluded.Where(f => f != Feature.Basement)] : brief.Excluded,
+            Floors = level > 0 ? Math.Max(brief.Floors ?? 0, level + 1) : brief.Floors
+        };
     }
 
     private static void ParseAreas(string s, Action<Func<DesignBrief, DesignBrief>> set)
@@ -216,4 +287,5 @@ public sealed class RussianBriefParser : IBriefParser
         Regex.Match(s, pattern) is { Success: true } match ? Value(match, 1) : null;
 
     private static double Value(Match match, int group) => double.Parse(match.Groups[group].Value, CultureInfo.InvariantCulture);
+    private static double Value(Match match, string group) => double.Parse(match.Groups[group].Value, CultureInfo.InvariantCulture);
 }

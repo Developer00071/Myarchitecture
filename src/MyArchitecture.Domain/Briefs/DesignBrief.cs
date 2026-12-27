@@ -14,7 +14,7 @@ public enum RoofKind { Flat, Gable, Hip }
 public enum Feature
 {
     Basement, Attic, Terrace, Balcony, Garage,
-    Pool, Gazebo, Barbecue, Garden, Playground, Fence,
+    Pool, Jacuzzi, Fountain, Gazebo, Barbecue, Garden, Playground, SportsCourt, Parking, YardSauna, Fence,
     Office, GuestRoom, Gym, Sauna, Cinema, Library, GameRoom, PrayerRoom, WinterGarden,
     Laundry, Pantry, Wardrobe, Fireplace,
     SolarPanels, SmartHome, UnderfloorHeating
@@ -36,6 +36,7 @@ public sealed record DesignBrief
     public int? ChildrenRooms { get; init; }
     public int? Bathrooms { get; init; }
     public int GarageCars { get; init; } = 1;
+    public int ParkingCars { get; init; } = 2;
     public DesignStyle Style { get; init; } = DesignStyle.Modern;
     public WallMaterial WallMaterial { get; init; } = WallMaterial.AeratedConcrete;
     public RoofKind? Roof { get; init; }
@@ -43,6 +44,9 @@ public sealed record DesignBrief
     public IReadOnlyList<Feature> Excluded { get; init; } = [];
     /// <summary>Пожелания к площади отдельных комнат, м².</summary>
     public IReadOnlyDictionary<RoomType, double> RoomAreas { get; init; } = new Dictionary<RoomType, double>();
+
+    /// <summary>Этаж, на который просили поставить комнату: −1 — подвал, 0 — первый.</summary>
+    public IReadOnlyDictionary<RoomType, int> RoomLevels { get; init; } = new Dictionary<RoomType, int>();
 
     public bool Wants(Feature feature) => Features.Contains(feature);
     public bool Refuses(Feature feature) => Excluded.Contains(feature);

@@ -136,6 +136,11 @@ public sealed class EstimateCalculator
         Add(Extras, "gazebo", Area(SiteItemType.Gazebo));
         Add(Extras, "barbecue", site.Items.Count(i => i.Type == SiteItemType.Barbecue));
         Add(Extras, "playground", site.Items.Count(i => i.Type == SiteItemType.Playground));
+        Add(Extras, "yardSauna", Area(SiteItemType.Sauna));
+        Add(Extras, "jacuzzi", site.Items.Count(i => i.Type == SiteItemType.Jacuzzi));
+        Add(Extras, "fountain", site.Items.Count(i => i.Type == SiteItemType.Fountain));
+        Add(Extras, "sportsCourt", Area(SiteItemType.SportsCourt));
+        Add(Extras, "parking", Area(SiteItemType.Parking));
         Add(Extras, "garden", Area(SiteItemType.Garden));
         if (site.HasFence) Add(Extras, "fence", 2 * (site.Plot.Width + site.Plot.Depth) - 4);
         Add(Extras, "paving", (site.Plot.Bottom - b.Depth) * (b.Rooms.Any(r => r.Type == RoomType.Garage) ? 5.5 : 2));
