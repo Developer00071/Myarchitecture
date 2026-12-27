@@ -1,12 +1,21 @@
 using System.Text.Json.Serialization;
-using MyArchitecture.Application.Projects;
+using System.Threading.RateLimiting;
+using MyArchitecture.Api.Endpoints;
 using MyArchitecture.Infrastructure;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddMyArchitecture(builder.Configuration.GetConnectionString("Projects") ?? "Data Source=myarchitecture.db");
 builder.Services.AddProblemDetails();
+builder.Services.AddSessions();
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+builder.Services.AddRateLimiter(o =>
+{
+    // Перебор паролей: не больше десяти попыток в минуту с одного адреса.
+    o.AddPolicy(AccountEndpoints.LoginLimit, http => RateLimitPartition.GetFixedWindowLimiter(
+        http.Connection.RemoteIpAddress?.ToString() ?? "", _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
+    o.OnRejected = (context, _) => new ValueTask(Session.Fail(context.HttpContext, 429, "Слишком много попыток. Подождите минуту и попробуйте снова."));
+});
 
 var app = builder.Build();
 await app.Services.PrepareDatabaseAsync();
@@ -14,22 +23,13 @@ await app.Services.PrepareDatabaseAsync();
 app.UseExceptionHandler();
 app.UseDefaultFiles();
 app.UseStaticFiles();
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseRateLimiter();
 
-var projects = app.MapGroup("/api/projects");
-projects.MapPost("/", async (SpeechRequest request, ProjectService service, CancellationToken ct) => Respond(await service.CreateAsync(request.Text, ct)));
-projects.MapPost("/{id:guid}/refine", async (Guid id, SpeechRequest request, ProjectService service, CancellationToken ct) => Respond(await service.RefineAsync(id, request.Text, ct)));
-projects.MapGet("/{id:guid}", async (Guid id, ProjectService service, CancellationToken ct) => Respond(await service.GetAsync(id, ct)));
-
+app.MapProjects();
+app.MapAccounts();
+app.MapAdmin();
 app.Map("/api/{**rest}", () => Results.NotFound());
 app.MapFallbackToFile("index.html");
 app.Run();
-
-static IResult Respond(Outcome outcome) => outcome.Error switch
-{
-    null => Results.Ok(outcome.Value),
-    ProjectError.EmptyText => Results.Problem("Фраза пустая. Скажите или напишите, какой дом или квартира нужны.", statusCode: 400),
-    ProjectError.NotUnderstood => Results.Problem("В этой фразе нет размеров или пожеланий. Скажите, например: «6 соток, два этажа, терраса и гараж» или «квартира 80 квадратов, пятый этаж».", statusCode: 422),
-    _ => Results.Problem("Такого проекта нет. Возможно, ссылка неполная.", statusCode: 404)
-};
-
-internal sealed record SpeechRequest(string? Text);
