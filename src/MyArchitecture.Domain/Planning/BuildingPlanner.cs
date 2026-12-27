@@ -55,10 +55,16 @@ public sealed class BuildingPlanner
     private readonly bool _isHouse;
     private int _levelsAbove;
     private bool _basement;
-    private int _suites;
+    /// <summary>Этажи, где торцевой блок занимает спальня с гардеробной.</summary>
+    private readonly List<int> _suiteLevels = [];
+    private int _masterLevel = -1;
     private int _ensuites;
+    private int _kitchenLevel;
+    private int _livingLevel;
+    private bool _underground;
     private int _balconyLevel = -1;
     private RoomType _basementMain;
+    private bool _basementHall;
     private double _garageWidth;
     private double _terraceDepth;
     private double _land;
@@ -82,6 +88,7 @@ public sealed class BuildingPlanner
         var building = Assemble(drafts);
         CheckRoomAreas(building);
         CheckRoomLevels(building);
+        CheckPlacements(building);
         return new PlanResult(building, _isHouse ? BuildSite() : null, _notes);
     }
 
@@ -124,12 +131,14 @@ public sealed class BuildingPlanner
 
         _garageWidth = b.Wants(Feature.Garage) ? (b.GarageCars >= 2 ? 6.8 : 4.2) : 0;
         _terraceDepth = b.Wants(Feature.Terrace) ? 3.5 : 0;
+        _underground = _basement && b.WantsUndergroundParking;
         limited = FitToLand(limited);
         return (limited * _levelsAbove, b.TotalArea is not null);
     }
 
     private double FitToLand(double footprint)
     {
+        var wanted = footprint;
         while (!FitsLand(MakeFrame(footprint)))
         {
             if (_terraceDepth > 2) _terraceDepth = 2;
@@ -149,12 +158,18 @@ public sealed class BuildingPlanner
                 _notes.Add("Терраса не помещается на этом участке.");
             }
             else if (footprint > 46) footprint *= 0.96;
+            else if (_underground)
+            {
+                _underground = false;
+                _notes.Add("Подъёмнику в подземную парковку нужно 6 м перед домом, столько на участке нет. Парковку перенесли во двор.");
+                return FitToLand(wanted);
+            }
             else break;
         }
         return footprint;
     }
 
-    private bool FitsLand(Frame f) => (f.Width + _garageWidth + 2) * (f.Depth + _terraceDepth + 2) <= _land * 100;
+    private bool FitsLand(Frame f) => (f.Width + _garageWidth + 2) * (f.Depth + _terraceDepth + 2 + (_underground ? LiftYard - 1 : 0)) <= _land * 100;
 
     private (double Area, bool Fixed) ResolveApartment()
     {
@@ -190,6 +205,9 @@ public sealed class BuildingPlanner
         if (_brief.RoomAreas.TryGetValue(RoomType.Living, out var living))
             end = Math.Clamp(living / (depth - back), end * 0.8, width * 0.52);
 
+        // Двум машинам рядом нужна ширина 5,5 м.
+        if (_underground && _brief.ParkingCars > 1) end = Math.Max(end, 5.5);
+
         // Справа обязаны поместиться прихожая с комнатой и лестница с санузлом.
         if (_isHouse || HasStairs) end = Math.Min(end, width - (HasStairs ? 3.9 : 3.4));
 
@@ -215,43 +233,77 @@ public sealed class BuildingPlanner
         if (_isHouse && b.Bedrooms is null && b.Rooms is null)
             _notes.Add($"Вы не назвали число спален. Взяли: {Plural(bedrooms, "спальня", "спальни", "спален")}.");
 
-        _suites = Math.Min(bedrooms, upper);
+        _kitchenLevel = LevelOf(RoomType.Kitchen, _basement && !_underground ? -1 : 0);
+        _livingLevel = LevelOf(RoomType.Living, 0);
+        if (_underground && b.RoomLevels.GetValueOrDefault(RoomType.Kitchen) < 0)
+            _notes.Add("В подвале кухня занимает то же место, что и парковка, поэтому кухня осталась на первом этаже.");
+
+        // Спальни: сначала те, которым назвали этаж, остальные распределяем сами.
+        var masters = Spread(RoomType.MasterBedroom, bedrooms);
+        var rest = Spread(RoomType.Bedroom, bedrooms - masters.Count);
+        var sleeping = masters.Select(l => (Level: l, Master: true)).Concat(rest.Select(l => (Level: l, Master: false))).ToList();
+        bedrooms = sleeping.Count;
+        for (var level = 1; level <= upper; level++)
+        {
+            if (level == _kitchenLevel || level == _livingLevel) continue;
+            var at = sleeping.FindIndex(s => s.Level == level);
+            if (at < 0) at = sleeping.FindIndex(s => s.Level is null);
+            if (at < 0) continue;
+            _suiteLevels.Add(level);
+            if (sleeping[at].Master) _masterLevel = level;
+            sleeping.RemoveAt(at);
+        }
+        if (masters.Count == 0 && _suiteLevels.Count > 0) _masterLevel = _suiteLevels[0];
+
+        var suites = _suiteLevels.Count;
         var baseBaths = Math.Min(b.Bathrooms ?? _levelsAbove, _levelsAbove);
-        _ensuites = b.Bathrooms is { } m ? Math.Clamp(m - baseBaths, 0, _suites) : _suites;
+        _ensuites = b.Bathrooms is { } m ? Math.Clamp(m - baseBaths, 0, suites) : suites;
         var extraBaths = Math.Max(0, (b.Bathrooms ?? 0) - baseBaths - _ensuites);
         if (!_isHouse && b.Bathrooms is null && area >= 95 && upper == 0) extraBaths = 1;
 
-        for (var level = 0; level < baseBaths; level++) specs.Add(Spec(RoomType.Bathroom, level));
-        for (var i = 0; i < extraBaths; i++) specs.Add(Spec(RoomType.Bathroom, i % _levelsAbove));
+        var baths = Enumerable.Range(0, baseBaths).Concat(Enumerable.Range(0, extraBaths).Select(i => i % _levelsAbove)).ToList();
+        MoveBathrooms(baths);
+        specs.AddRange(baths.Select(level => Spec(RoomType.Bathroom, level) with { Pinned = AsksFor(RoomType.Bathroom, level) }));
 
         // Спальни, которым не досталось торцевого блока, расходятся по верхним этажам.
-        for (var i = _suites; i < bedrooms; i++)
-            specs.Add(Spec(i == 0 ? RoomType.MasterBedroom : RoomType.Bedroom, upper == 0 ? 0 : 1 + (i - _suites) % upper));
-        for (var i = 0; i < (b.ChildrenRooms ?? 0); i++)
-            specs.Add(Spec(RoomType.ChildrenRoom, upper == 0 ? 0 : 1 + i % upper));
+        AddRooms(sleeping.Select((s, i) => (s.Master || (masters.Count == 0 && suites == 0 && i == 0) ? RoomType.MasterBedroom : RoomType.Bedroom, s.Level)));
+        AddRooms(Spread(RoomType.ChildrenRoom, b.ChildrenRooms ?? 0).Select(level => (RoomType.ChildrenRoom, level)));
+
+        void AddRooms(IEnumerable<(RoomType Type, int? Level)> rooms)
+        {
+            var free = 0;
+            foreach (var (type, level) in rooms)
+                specs.Add(Spec(type, level ?? (upper == 0 ? 0 : 1 + free++ % upper)) with { Pinned = level is not null });
+        }
 
         (Feature Feature, RoomType Type)[] wishes =
         [
-            (Feature.Gym, RoomType.Gym), (Feature.Cinema, RoomType.Cinema), (Feature.GameRoom, RoomType.GameRoom),
+            (Feature.Pool, RoomType.Pool), (Feature.Gym, RoomType.Gym), (Feature.Cinema, RoomType.Cinema), (Feature.GameRoom, RoomType.GameRoom),
             (Feature.Sauna, RoomType.Sauna), (Feature.Laundry, RoomType.Laundry), (Feature.Pantry, RoomType.Pantry),
             (Feature.GuestRoom, RoomType.GuestRoom), (Feature.Office, RoomType.Office), (Feature.Library, RoomType.Library),
             (Feature.PrayerRoom, RoomType.PrayerRoom), (Feature.WinterGarden, RoomType.WinterGarden), (Feature.Wardrobe, RoomType.Wardrobe)
         ];
-        _basementMain = RoomType.Lounge;
-        foreach (var (feature, type) in wishes.Where(w => b.Wants(w.Feature)))
+        _basementMain = _underground ? RoomType.Parking : RoomType.Lounge;
+        foreach (var (feature, type) in wishes.Where(w => w.Feature == Feature.Pool ? b.HasIndoorPool && _isHouse : b.Wants(w.Feature)))
         {
             var pinned = b.RoomLevels.TryGetValue(type, out var place) && _isHouse;
             // В торцевом блоке верхнего этажа гардеробная уже есть.
-            if (type == RoomType.Wardrobe && _suites > 0 && !pinned) continue;
+            if (type == RoomType.Wardrobe && suites > 0 && !pinned) continue;
             var belongsBelow = type is RoomType.Gym or RoomType.Cinema or RoomType.GameRoom or RoomType.Sauna or RoomType.Laundry or RoomType.Pantry;
             // Самое большое пожелание занимает торцевой блок подвала.
-            if (_basement && (!pinned || place < 0) && _basementMain == RoomType.Lounge && type is (RoomType.Gym or RoomType.Cinema or RoomType.GameRoom))
+            if (_basement && (!pinned || place < 0) && _basementMain == RoomType.Lounge && type is (RoomType.Pool or RoomType.Gym or RoomType.Cinema or RoomType.GameRoom))
             {
                 _basementMain = type;
                 continue;
             }
             var level = pinned ? Math.Clamp(place, _basement ? -1 : 0, upper) : _basement && belongsBelow ? -1 : 0;
             specs.Add(Spec(type, level) with { Pinned = pinned });
+        }
+        if (_basement && b.RoomLevels.GetValueOrDefault(RoomType.Living) < 0)
+        {
+            _notes.Add("В подвале нет окон, поэтому зал там дополнительный, а гостиная осталась на первом этаже.");
+            if (_basementMain == RoomType.Lounge) _basementHall = true;
+            else specs.Add(Spec(RoomType.Lounge, -1) with { Name = "Зал", Pinned = true });
         }
         if (_isHouse) specs.Add(Spec(RoomType.Boiler, _basement ? -1 : 0, optional: true));
 
@@ -260,6 +312,41 @@ public sealed class BuildingPlanner
             : b.Wants(Feature.Balcony) || area >= 38 ? 0 : -1;
         if (_isHouse && upper == 0 && b.Wants(Feature.Balcony)) _notes.Add("В одноэтажном доме балкона нет: ему нужен второй этаж.");
         return specs;
+    }
+
+    /// <summary>Этаж кухни или гостиной: по умолчанию первый.</summary>
+    private int LevelOf(RoomType type, int lowest) =>
+        _isHouse && _brief.RoomLevels.TryGetValue(type, out var level) ? level < lowest ? 0 : Math.Min(level, _levelsAbove - 1) : 0;
+
+    private IEnumerable<RoomPlacement> PlacementsOf(RoomType type) =>
+        _isHouse ? _brief.Placements.Where(p => p.Type == type && (p.Level >= 0 || (type == RoomType.Bathroom && _basement))) : [];
+
+    private bool AsksFor(RoomType type, int level) => PlacementsOf(type).Any(p => Math.Min(p.Level, _levelsAbove - 1) == level);
+
+    /// <summary>Этаж каждой комнаты; null — этаж не назвали. Названных может оказаться больше, чем total.</summary>
+    private List<int?> Spread(RoomType type, int total)
+    {
+        var levels = new List<int?>();
+        var placements = PlacementsOf(type).ToList();
+        foreach (var p in placements.Where(p => p.Count is not null))
+            levels.AddRange(Enumerable.Repeat<int?>(Math.Min(p.Level, _levelsAbove - 1), p.Count!.Value));
+        if (type == RoomType.MasterBedroom) return levels;
+        int? everyone = placements.FirstOrDefault(p => p.Count is null) is { } all ? Math.Min(all.Level, _levelsAbove - 1) : null;
+        while (levels.Count < total) levels.Add(everyone);
+        return levels;
+    }
+
+    /// <summary>Переносит санузлы на названные этажи; если число не задано, добавляет недостающие.</summary>
+    private void MoveBathrooms(List<int> baths)
+    {
+        var wanted = PlacementsOf(RoomType.Bathroom).GroupBy(p => Math.Min(p.Level, _levelsAbove - 1)).ToDictionary(g => g.Key, g => g.Sum(p => p.Count ?? baths.Count));
+        foreach (var (level, count) in wanted)
+            while (baths.Count(l => l == level) < count)
+            {
+                var spare = _brief.Bathrooms is null ? -1 : baths.FindLastIndex(l => l != level && baths.Count(x => x == l) > wanted.GetValueOrDefault(l));
+                if (spare >= 0) baths[spare] = level;
+                else baths.Add(level);
+            }
     }
 
     private RoomSpec Spec(RoomType type, int level, bool optional = false)
@@ -273,17 +360,26 @@ public sealed class BuildingPlanner
     private List<LevelDraft> Arrange(double footprint, bool areaIsFixed, List<RoomSpec> specs)
     {
         _frame = MakeFrame(footprint);
+        Frame? compact = null;
         var ordered = specs.OrderBy(s => s.Optional).ThenByDescending(s => s.Type is RoomType.Bathroom).ThenByDescending(s => s.Pinned).ThenByDescending(s => s.Min).ToList();
         while (true)
         {
             var drafts = CreateDrafts();
-            var missing = Pack(drafts, ordered);
-            if (missing.Count > 0 && !areaIsFixed)
+            var (missing, misplaced) = Pack(drafts, ordered);
+            if ((missing.Count > 0 || misplaced) && !areaIsFixed && _frame != compact)
             {
+                // Всё помещается, но не на названном этаже: попробуем расширить дом, а не выйдет — вернёмся к этому размеру.
+                if (missing.Count == 0) compact ??= _frame;
                 var wider = MakeFrame(_frame.Width + 0.4, _frame.Depth);
                 if (wider.Width * wider.Depth <= 340 && (!_isHouse || FitsLand(wider)))
                 {
                     _frame = wider;
+                    continue;
+                }
+                if (compact is not null)
+                {
+                    _frame = compact;
+                    areaIsFixed = true;
                     continue;
                 }
             }
@@ -308,19 +404,21 @@ public sealed class BuildingPlanner
         return drafts;
     }
 
-    private static List<RoomSpec> Pack(List<LevelDraft> drafts, List<RoomSpec> specs)
+    private static (List<RoomSpec> Missing, bool Misplaced) Pack(List<LevelDraft> drafts, List<RoomSpec> specs)
     {
         var missing = new List<RoomSpec>();
+        var misplaced = false;
         foreach (var spec in specs)
         {
             var needsWindow = spec.Type is RoomType.MasterBedroom or RoomType.Bedroom or RoomType.ChildrenRoom or RoomType.GuestRoom;
             var placed = drafts
                 .Where(d => d.Index >= 0 || !needsWindow)
                 .OrderBy(d => Math.Abs(d.Index - spec.Level))
-                .Any(d => d.TryAdd(spec, spec.Front) || d.TryAdd(spec, !spec.Front));
-            if (!placed && !spec.Optional) missing.Add(spec);
+                .FirstOrDefault(d => d.TryAdd(spec, spec.Front) || d.TryAdd(spec, !spec.Front));
+            if (placed is null && !spec.Optional) missing.Add(spec);
+            if (spec.Pinned && placed is not null && placed.Index != spec.Level) misplaced = true;
         }
-        return missing;
+        return (missing, misplaced);
     }
 
     private void FillGaps(LevelDraft draft, List<LevelDraft> all)
@@ -484,36 +582,34 @@ public sealed class BuildingPlanner
         var hall = Add(RoomType.Hall, "Холл", f.EndWidth, f.BackDepth, f.RowLength, f.HallDepth);
 
         // Торцевой блок.
-        if (ground)
+        var kitchenHere = level == _kitchenLevel;
+        if (level < 0)
         {
-            var studio = !_isHouse && !HasBedrooms(draft) && _suites == 0;
-            var living = Add(studio ? RoomType.Studio : RoomType.Living, studio ? "Жилая комната" : "Гостиная", 0, f.BackDepth, f.EndWidth, f.Depth - f.BackDepth);
-            var kitchen = Add(RoomType.Kitchen, f.EndWidth * f.BackDepth > 12 ? "Кухня-столовая" : "Кухня", 0, 0, f.EndWidth, f.BackDepth);
+            var z = kitchenHere ? f.BackDepth : 0;
+            var main = Add(_basementMain, _basementHall ? "Зал" : RoomCatalog.For(_basementMain).Name, 0, z, f.EndWidth, f.Depth - z);
+            openings.Add(w => w.Connect(main, hall, OpeningKind.Door, 0.9));
+            if (kitchenHere) AddKitchen(main);
+            if (_underground) openings.Add(w => w.OpenOutside(main, Side.Front, OpeningKind.GarageGate, 2.6, 0, 2.3));
+        }
+        else if (kitchenHere || level == _livingLevel)
+        {
+            var z = kitchenHere ? f.BackDepth : 0;
+            var studio = !_isHouse && !HasBedrooms(draft) && _suiteLevels.Count == 0;
+            var living = level == _livingLevel
+                ? Add(studio ? RoomType.Studio : RoomType.Living, studio ? "Жилая комната" : "Гостиная", 0, z, f.EndWidth, f.Depth - z)
+                : Add(RoomType.Lounge, "Семейная гостиная", 0, z, f.EndWidth, f.Depth - z);
             openings.Add(w => w.Connect(living, hall, OpeningKind.Passage, f.HallDepth - 0.24, 0.5, 2.4));
-            openings.Add(w => w.Connect(living, kitchen, OpeningKind.Passage, f.EndWidth * 0.55, 1, 2.4));
+            LookBack(kitchenHere ? AddKitchen(living) : living);
 
-            if (_isHouse && _terraceDepth > 0)
-            {
-                Add(RoomType.Terrace, "Терраса", 0, -_terraceDepth, Math.Min(f.Width, f.EndWidth + 2.5), _terraceDepth);
-                openings.Add(w => w.OpenOutside(kitchen, Side.Back, OpeningKind.GlassDoor, Math.Min(2.4, f.EndWidth - 1), 0, 2.4));
-            }
-            else Window(kitchen, Side.Back, 2.4);
-
-            if (_balconyLevel == 0) AddBalcony(living);
+            if (_balconyLevel == level) AddBalcony(living);
             else Window(living, Side.Front, Math.Min(4.2, f.EndWidth - 1), large: true);
             if (_isHouse) Window(living, Side.Left, 2.4, large: true);
         }
-        else if (level < 0)
+        else if (_suiteLevels.Contains(level))
         {
-            var norm = RoomCatalog.For(_basementMain);
-            var main = Add(_basementMain, norm.Name, 0, 0, f.EndWidth, f.Depth);
-            openings.Add(w => w.Connect(main, hall, OpeningKind.Door, 0.9));
-        }
-        else if (level <= _suites)
-        {
-            var bedroom = Add(level == 1 ? RoomType.MasterBedroom : RoomType.Bedroom, level == 1 ? "Главная спальня" : "Спальня", 0, f.BackDepth, f.EndWidth, f.Depth - f.BackDepth);
+            var bedroom = Add(level == _masterLevel ? RoomType.MasterBedroom : RoomType.Bedroom, level == _masterLevel ? "Главная спальня" : "Спальня", 0, f.BackDepth, f.EndWidth, f.Depth - f.BackDepth);
             openings.Add(w => w.Connect(bedroom, hall, OpeningKind.Door, 0.9));
-            var hasEnsuite = level <= _ensuites;
+            var hasEnsuite = _suiteLevels.IndexOf(level) < _ensuites;
             var bathWidth = hasEnsuite ? Math.Clamp(f.EndWidth * 0.5, 1.5, 3) : 0;
             if (hasEnsuite)
             {
@@ -534,7 +630,25 @@ public sealed class BuildingPlanner
             openings.Add(w => w.Connect(lounge, hall, OpeningKind.Passage, f.HallDepth - 0.24, 0.5, 2.4));
             if (_balconyLevel == level) AddBalcony(lounge);
             else Window(lounge, Side.Front, 3.4, large: true);
-            Window(lounge, Side.Back, 2.4);
+            LookBack(lounge);
+        }
+
+        Room AddKitchen(Room front)
+        {
+            var kitchen = Add(RoomType.Kitchen, f.EndWidth * f.BackDepth > 12 ? "Кухня-столовая" : "Кухня", 0, 0, f.EndWidth, f.BackDepth);
+            openings.Add(w => w.Connect(front, kitchen, OpeningKind.Passage, f.EndWidth * 0.55, 1, 2.4));
+            return kitchen;
+        }
+
+        // На первом этаже из торцевого блока выходят на террасу.
+        void LookBack(Room room)
+        {
+            if (ground && _isHouse && _terraceDepth > 0)
+            {
+                Add(RoomType.Terrace, "Терраса", 0, -_terraceDepth, Math.Min(f.Width, f.EndWidth + 2.5), _terraceDepth);
+                openings.Add(w => w.OpenOutside(room, Side.Back, OpeningKind.GlassDoor, Math.Min(2.4, f.EndWidth - 1), 0, 2.4));
+            }
+            else Window(room, Side.Back, 2.4);
         }
 
         void AddBalcony(Room owner)
@@ -573,8 +687,8 @@ public sealed class BuildingPlanner
                 var room = Add(row[i].Type, row[i].Name, x, z, widths[i], depth);
                 x += widths[i];
                 openings.Add(w => w.Connect(room, hall, OpeningKind.Door, room.IsWet ? 0.8 : 0.9, 0.06));
-                if (room.IsWet || room.Type is RoomType.Boiler or RoomType.Pantry or RoomType.Wardrobe) SmallWindow(room, side);
-                else Window(room, side, 2.2, large: room.Type is RoomType.WinterGarden or RoomType.Gym or RoomType.Lounge);
+                if ((room.IsWet && room.Type != RoomType.Pool) || room.Type is RoomType.Boiler or RoomType.Pantry or RoomType.Wardrobe) SmallWindow(room, side);
+                else Window(room, side, 2.2, large: room.Type is RoomType.WinterGarden or RoomType.Pool or RoomType.Gym or RoomType.Lounge);
                 if (_isHouse && i == row.Count - 1 && !room.IsWet && depth > 3) Window(room, Side.Right, 1.4);
             }
         }
@@ -613,9 +727,27 @@ public sealed class BuildingPlanner
         if (!_isHouse) return;
         foreach (var (type, wanted) in _brief.RoomLevels)
         {
+            // Об этих случаях уже сказано отдельно.
+            if (type == RoomType.Parking || (wanted < 0 && type is RoomType.Living or RoomType.Kitchen)) continue;
             var levels = building.Levels.Where(l => l.Rooms.Any(r => r.Type == type)).ToList();
             if (levels.Count == 0 || levels.Any(l => l.Index == wanted)) continue;
             _notes.Add($"{RoomCatalog.For(type).Name}: просили {(wanted < 0 ? "в подвале" : $"на {wanted + 1} этаже")}, но там нет места. Комната здесь: {levels[0].Name.ToLowerInvariant()}.");
+        }
+    }
+
+    private void CheckPlacements(Building building)
+    {
+        if (!_isHouse) return;
+        if (_brief.Placements.Any(p => p.Level < 0 && p.Type != RoomType.Bathroom))
+            _notes.Add("Спальни в подвал не ставим: там нет окон. Они остались наверху.");
+        foreach (var p in _brief.Placements.Where(p => p.Level >= 0 || p.Type == RoomType.Bathroom))
+        {
+            bool Same(Room r) => r.Type == p.Type || (p.Type == RoomType.Bedroom && r.Type == RoomType.MasterBedroom);
+            var here = building.Levels.FirstOrDefault(l => l.Index == p.Level)?.Rooms.Count(Same) ?? 0;
+            var wanted = p.Count ?? building.Rooms.Count(Same) - _brief.Placements.Where(o => o.Type == p.Type && o.Count is not null).Sum(o => o.Count!.Value);
+            if (here >= wanted) continue;
+            var name = p.Type switch { RoomType.Bathroom => "санузлов", RoomType.ChildrenRoom => "детских", RoomType.MasterBedroom => "главных спален", _ => "спален" };
+            _notes.Add($"{(p.Level < 0 ? "В подвале" : $"На {p.Level + 1} этаже")} поместилось {name}: {here}, а не {wanted}. Остальные на других этажах.");
         }
     }
 
@@ -628,9 +760,10 @@ public sealed class BuildingPlanner
         var built = f.Width + _garageWidth;
         var frontage = Math.Max(built + 2, Math.Sqrt(square / 1.35));
         var length = square / frontage;
-        if (length < f.Depth + _terraceDepth + 2)
+        var needed = f.Depth + _terraceDepth + (_underground ? LiftYard + 1 : 2);
+        if (length < needed)
         {
-            length = f.Depth + _terraceDepth + 2;
+            length = needed;
             frontage = square / length;
         }
 
@@ -646,11 +779,12 @@ public sealed class BuildingPlanner
             (Feature.Playground, SiteItemType.Playground, "Детская площадка", 5, 4, 0.9, 0.5),
             (Feature.Garden, SiteItemType.Garden, "Сад и огород", 6, 5, 0.9, 1)
         ];
-        var wanted = wishes.Where(w => _brief.Wants(w.Feature)).ToList();
+        var wanted = wishes.Where(w => _brief.Wants(w.Feature) && !(w.Feature == Feature.Pool && _brief.HasIndoorPool)).ToList();
 
         var spare = length - f.Depth - _terraceDepth;
         var front = Math.Clamp(spare * (wanted.Count > 0 ? 0.25 : 0.4), 1, 9);
-        var parking = _brief.Wants(Feature.Parking);
+        var parking = _brief.Wants(Feature.Parking) && !_underground;
+        if (_underground) front = Math.Max(front, LiftYard);
         // Машине нужно место между домом и улицей.
         if (parking) front = Math.Max(front, Math.Min(ParkingLength + 1.2, spare - 1));
         var plot = new Rect(Math.Round(-(frontage - built) / 2, 2), Math.Round(f.Depth + front - length, 2), Math.Round(frontage, 2), Math.Round(length, 2));
@@ -658,6 +792,13 @@ public sealed class BuildingPlanner
         var house = new Rect(-1, -1 - _terraceDepth, built + 2, f.Depth + _terraceDepth + 20);
         var items = new List<SiteItem>();
         var skipped = new List<string>();
+        if (_underground)
+        {
+            items.Add(new SiteItem(SiteItemType.CarLift, "Подъёмник для машин", new Rect(Math.Round((f.EndWidth - LiftWidth) / 2, 2), Math.Round(f.Depth + 0.3, 2), LiftWidth, LiftYard - 0.6)));
+            _notes.Add("В подземную парковку машина спускается на подъёмнике перед домом: пологий съезд занял бы около 17 м участка.");
+            var cars = f.EndWidth >= 5.4 ? 2 : 1;
+            if (cars < _brief.ParkingCars) _notes.Add($"В подземную парковку помещается машин: {cars}, а не {_brief.ParkingCars}.");
+        }
         if (parking)
         {
             if (FindParking(plot, built) is { } place)
@@ -682,6 +823,9 @@ public sealed class BuildingPlanner
         return new Site(Math.Round(_land, 2), plot, !_brief.Refuses(Feature.Fence), items);
     }
 
+    /// <summary>Глубина двора перед домом, которую занимает подъёмник.</summary>
+    private const double LiftYard = 6.2;
+    private const double LiftWidth = 2.9;
     private const double ParkingWidth = 2.7;
     private const double ParkingLength = 5.2;
 

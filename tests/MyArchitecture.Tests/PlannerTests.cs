@@ -16,6 +16,19 @@ public class PlannerTests
                 foreach (var bedrooms in new int?[] { null, 1, 3, 7 })
                     foreach (var features in sets)
                         yield return new DesignBrief { LandSotkas = land, Floors = floors, Bedrooms = bedrooms, Features = features, GarageCars = 2 };
+        RoomType[] movable = [RoomType.Kitchen, RoomType.Living, RoomType.Pool, RoomType.Parking, RoomType.Sauna, RoomType.Gym];
+        foreach (var land in new double?[] { 1, 3, 6, 12 })
+            foreach (var floors in new[] { 1, 2, 3 })
+                foreach (var level in new[] { -1, 0, 1, 2 })
+                    foreach (var count in new int?[] { null, 1, 3 })
+                        foreach (var some in new RoomType[][] { movable, [RoomType.Kitchen], [RoomType.Living], [RoomType.Parking], [RoomType.Pool, RoomType.Gym] })
+                            yield return new DesignBrief
+                            {
+                                LandSotkas = land, Floors = floors, ParkingCars = count ?? 2, ChildrenRooms = 1,
+                                Features = [Feature.Basement, Feature.Terrace, Feature.Pool, Feature.Parking, Feature.Sauna, Feature.Gym],
+                                RoomLevels = some.ToDictionary(t => t, _ => level),
+                                Placements = [new(RoomType.Bedroom, level, count), new(RoomType.Bathroom, level, 1), new(RoomType.ChildrenRoom, 0, 1), new(RoomType.MasterBedroom, 1, 1)]
+                            };
         foreach (var area in new double[] { 40, 80, 150, 300, 900 })
             foreach (var floors in new[] { 1, 2, 3 })
                 foreach (var baths in new int?[] { null, 1, 5 })
@@ -155,6 +168,53 @@ public class PlannerTests
             }).Building;
             Assert.Equal(level, building.Levels.Single(l => l.Rooms.Any(r => r.Type == type)).Index);
         }
+    }
+
+    private static Building House(params string[] phrases)
+    {
+        DesignBrief? brief = null;
+        foreach (var phrase in phrases) brief = new Infrastructure.Speech.RussianBriefParser().Parse(phrase, brief);
+        return BuildingPlanner.Plan(brief!).Building;
+    }
+
+    private static int Count(Building building, int level, params RoomType[] types) => building.Levels.Single(l => l.Index == level).Rooms.Count(r => types.Contains(r.Type));
+
+    [Theory]
+    [InlineData("8 соток, два этажа, кухня на втором этаже", 1, RoomType.Kitchen)]
+    [InlineData("8 соток, два этажа, кухня в подвале", -1, RoomType.Kitchen)]
+    [InlineData("8 соток, три этажа, кухня и гостиная на третьем этаже", 2, RoomType.Living)]
+    [InlineData("8 соток, два этажа, главная спальня на первом этаже", 0, RoomType.MasterBedroom)]
+    [InlineData("8 соток, два этажа, детская на первом этаже", 0, RoomType.ChildrenRoom)]
+    [InlineData("8 соток, два этажа, санузел в подвале", -1, RoomType.Bathroom)]
+    public void Main_room_stands_where_it_was_asked(string text, int level, RoomType type)
+    {
+        var building = House(text);
+        Assert.Equal(1, Count(building, level, type));
+        Assert.Equal(1, building.Rooms.Count(r => r.Type == RoomType.Kitchen));
+        Assert.Equal(1, building.Rooms.Count(r => r.Type == RoomType.Living));
+        Assert.Equal(1, building.Rooms.Count(r => r.Type == RoomType.MasterBedroom));
+    }
+
+    [Fact]
+    public void Bedrooms_are_split_between_floors()
+    {
+        var split = House("10 соток, два этажа, две спальни на первом этаже и одна на втором");
+        Assert.Equal((2, 1), (Count(split, 0, RoomType.Bedroom, RoomType.MasterBedroom), Count(split, 1, RoomType.Bedroom, RoomType.MasterBedroom)));
+        var below = House("10 соток, два этажа, четыре спальни", "все спальни на первом этаже");
+        Assert.Equal((4, 0), (Count(below, 0, RoomType.Bedroom, RoomType.MasterBedroom), Count(below, 1, RoomType.Bedroom, RoomType.MasterBedroom)));
+    }
+
+    [Fact]
+    public void Basement_holds_pool_parking_sauna_and_hall()
+    {
+        var plan = BuildingPlanner.Plan(new Infrastructure.Speech.RussianBriefParser().Parse("8 соток, два этажа, бассейн и парковка и сауна и зал в подвале")!);
+        var below = plan.Building.Levels.Single(l => l.Index == -1);
+        foreach (var type in new[] { RoomType.Pool, RoomType.Parking, RoomType.Sauna }) Assert.Single(below.Rooms, r => r.Type == type);
+        Assert.Single(below.Rooms, r => r.Name == "Зал");
+        Assert.Contains(below.Walls, w => w.IsExterior && w.Openings.Any(o => o.Kind == OpeningKind.GarageGate));
+        Assert.Single(plan.Site!.Items, i => i.Type == SiteItemType.CarLift);
+        Assert.DoesNotContain(plan.Site.Items, i => i.Type is SiteItemType.Pool or SiteItemType.Parking);
+        Assert.Contains(plan.Building.Levels.Single(l => l.Index == 0).Rooms, r => r.Type == RoomType.Living);
     }
 
     [Fact]

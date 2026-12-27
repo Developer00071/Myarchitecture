@@ -9,6 +9,8 @@ internal static class RoomCatalog
 {
     private static readonly Dictionary<RoomType, RoomNorm> Norms = new()
     {
+        [RoomType.Kitchen] = new("Кухня", 2.6, 16, 5.0, false),
+        [RoomType.Living] = new("Гостиная", 3.0, 30, 7.0, true),
         [RoomType.MasterBedroom] = new("Главная спальня", 2.9, 20, 5.6, true),
         [RoomType.Bedroom] = new("Спальня", 2.6, 16, 5.0, true),
         [RoomType.ChildrenRoom] = new("Детская", 2.6, 16, 5.0, true),
@@ -19,6 +21,8 @@ internal static class RoomCatalog
         [RoomType.Gym] = new("Спортзал", 2.8, 22, 7.0, true),
         [RoomType.Cinema] = new("Кинозал", 3.0, 22, 6.5, false),
         [RoomType.GameRoom] = new("Игровая", 2.8, 20, 6.5, true),
+        [RoomType.Pool] = new("Бассейн", 4.2, 32, 9.0, true),
+        [RoomType.Parking] = new("Парковка", 3.2, 40, 6.0, true),
         [RoomType.WinterGarden] = new("Зимний сад", 2.4, 14, 5.0, true),
         [RoomType.PrayerRoom] = new("Молитвенная комната", 2.0, 9, 3.6, false),
         [RoomType.Workshop] = new("Мастерская", 2.4, 14, 5.5, false),

@@ -281,6 +281,7 @@ export function drawItem(b: Batch, item: Item) {
       }
       break
     }
+    case 'pool': break // чаша рисуется вместе с полом
     case 'loungeSet':
       sofaShape(b, w, 0.85, 'linen')
       b.block('wood', 0, 0.32, Math.min(1.45, d - 0.3), 0.9, 0.05, 0.5)

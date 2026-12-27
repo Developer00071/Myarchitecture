@@ -20,6 +20,10 @@ public enum Feature
     SolarPanels, SmartHome, UnderfloorHeating
 }
 
+/// <summary>Просьба поставить спальни, детские или санузлы на этаж. Count = null означает «все».</summary>
+/// <param name="Level">−1 — подвал, 0 — первый этаж.</param>
+public sealed record RoomPlacement(RoomType Type, int Level, int? Count);
+
 /// <summary>
 /// Техническое задание, извлечённое из речи. Незаполненные поля — то, чего человек не назвал:
 /// решение по ним принимает планировщик и сообщает о нём в заметках.
@@ -48,6 +52,13 @@ public sealed record DesignBrief
     /// <summary>Этаж, на который просили поставить комнату: −1 — подвал, 0 — первый.</summary>
     public IReadOnlyDictionary<RoomType, int> RoomLevels { get; init; } = new Dictionary<RoomType, int>();
 
+    /// <summary>То же для комнат, которых в доме бывает несколько.</summary>
+    public IReadOnlyList<RoomPlacement> Placements { get; init; } = [];
+
     public bool Wants(Feature feature) => Features.Contains(feature);
     public bool Refuses(Feature feature) => Excluded.Contains(feature);
+
+    /// <summary>Бассейн внутри дома, а не во дворе.</summary>
+    public bool HasIndoorPool => Wants(Feature.Pool) && RoomLevels.ContainsKey(RoomType.Pool);
+    public bool WantsUndergroundParking => Wants(Feature.Parking) && RoomLevels.GetValueOrDefault(RoomType.Parking) < 0;
 }

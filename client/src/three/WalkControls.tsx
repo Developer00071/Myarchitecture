@@ -3,13 +3,13 @@ import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import type { Project, Room } from '../types'
 import type { HouseModel } from './buildHouse'
+import { move } from './movement'
 
 export interface WalkState { x: number; z: number; yaw: number; level: number; room: Room | null }
 /** Отклонение экранного джойстика, −1…1. */
 export const joystick = { x: 0, y: 0 }
 
 const EYE = 1.62
-const RADIUS = 0.24
 const WALK = 2.7
 const RUN = 5
 
@@ -33,7 +33,7 @@ function spawnPoint(project: Project, roomId: string | null) {
   if (room.type === 'Stairs') {
     const hall = level.rooms.find((r) => r.type === 'Hall')!.bounds
     const x = level.index < building.staircase!.topLevel ? b.x + b.width / 4 : b.x + (b.width * 3) / 4
-    return { x, z: hall.z + hall.depth / 2, y: level.elevation, yaw: 0 }
+    return { x, z: hall.z + hall.depth / 2, y: level.elevation, yaw: -Math.PI / 2 }
   }
   for (const wall of level.walls) {
     const mine = wall.roomA === room.id || wall.roomB === room.id
@@ -85,7 +85,7 @@ export function WalkControls({ project, house, target, onMove }: {
       drag = e.pointerId; lastX = e.clientX; lastY = e.clientY
       if (e.pointerType === 'mouse') (canvas.requestPointerLock() as Promise<void> | undefined)?.catch?.(() => {})
     }
-    const move = (e: PointerEvent) => {
+    const aim = (e: PointerEvent) => {
       if (document.pointerLockElement === canvas) turn(e.movementX, e.movementY, 0.0022)
       else if (drag === e.pointerId) { turn(e.clientX - lastX, e.clientY - lastY, 0.0045); lastX = e.clientX; lastY = e.clientY }
     }
@@ -94,7 +94,7 @@ export function WalkControls({ project, house, target, onMove }: {
     window.addEventListener('keyup', up)
     window.addEventListener('blur', clear)
     canvas.addEventListener('pointerdown', press)
-    window.addEventListener('pointermove', move)
+    window.addEventListener('pointermove', aim)
     window.addEventListener('pointerup', release)
     window.addEventListener('pointercancel', release)
     return () => {
@@ -102,7 +102,7 @@ export function WalkControls({ project, house, target, onMove }: {
       window.removeEventListener('keyup', up)
       window.removeEventListener('blur', clear)
       canvas.removeEventListener('pointerdown', press)
-      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointermove', aim)
       window.removeEventListener('pointerup', release)
       window.removeEventListener('pointercancel', release)
       if (document.pointerLockElement === canvas) document.exitPointerLock()
@@ -123,7 +123,7 @@ export function WalkControls({ project, house, target, onMove }: {
       const distance = (on('ShiftLeft', 'ShiftRight') ? RUN : WALK) * dt
       const sin = Math.sin(m.yaw), cos = Math.cos(m.yaw)
       const steps = Math.ceil(distance / 0.1)
-      for (let i = 0; i < steps; i++) step((-sin * forward + cos * side) * distance / steps, (-cos * forward - sin * side) * distance / steps)
+      for (let i = 0; i < steps; i++) move(m, (-sin * forward + cos * side) * distance / steps, (-cos * forward - sin * side) * distance / steps, house, project)
       m.step += distance
     }
 
@@ -146,35 +146,6 @@ export function WalkControls({ project, house, target, onMove }: {
     }
     onMove({ x: m.x, z: m.z, yaw: m.yaw, level: level.index, room })
   })
-
-  function step(dx: number, dz: number) {
-    const m = me.current
-    let x = m.x + dx, z = m.z + dz
-    for (let pass = 0; pass < 2; pass++)
-      for (const c of house.colliders) {
-        if (c.y1 < m.y + 0.35 || c.y0 > m.y + 1.6) continue
-        const px = Math.max(c.x0, Math.min(x, c.x1)), pz = Math.max(c.z0, Math.min(z, c.z1))
-        const ox = x - px, oz = z - pz
-        const d = Math.hypot(ox, oz)
-        if (d >= RADIUS) continue
-        if (d > 0.0001) { x = px + (ox / d) * RADIUS; z = pz + (oz / d) * RADIUS }
-        else {
-          // Оказались внутри предмета — выходим через ближайшую грань.
-          const exits = [x - c.x0, c.x1 - x, z - c.z0, c.z1 - z]
-          const i = exits.indexOf(Math.min(...exits))
-          if (i === 0) x = c.x0 - RADIUS; else if (i === 1) x = c.x1 + RADIUS
-          else if (i === 2) z = c.z0 - RADIUS; else z = c.z1 + RADIUS
-        }
-      }
-    const plot = project.site?.plot
-    if (plot) {
-      x = THREE.MathUtils.clamp(x, plot.x - 6, plot.right + 6)
-      z = THREE.MathUtils.clamp(z, plot.z - 6, plot.bottom + 9)
-    }
-    const floor = house.floorAt(x, z, m.y)
-    if (floor === -Infinity) return
-    m.x = x; m.z = z; m.y = floor
-  }
 
   return <pointLight ref={light} intensity={7} distance={11} decay={1.6} color="#ffe9c7" />
 }

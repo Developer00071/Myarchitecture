@@ -125,6 +125,65 @@ public class BriefParserTests
         Assert.DoesNotContain(Feature.YardSauna, Parse("убери баню", yard).Features);
     }
 
+    [Theory]
+    [InlineData("8 соток, два этажа, кухня на втором этаже", RoomType.Kitchen, 1)]
+    [InlineData("8 sotok, dva etazha, kukhnya na vtorom etazhe", RoomType.Kitchen, 1)]
+    [InlineData("8 соток, два этажа, кухня на 2 этаже", RoomType.Kitchen, 1)]
+    [InlineData("8 соток, кухня в подвале", RoomType.Kitchen, -1)]
+    [InlineData("8 соток, на втором этаже кухня и гостиная", RoomType.Living, 1)]
+    [InlineData("8 соток, бассейн и парковка и сауна и зал в подвале", RoomType.Living, -1)]
+    [InlineData("8 соток, бассейн и парковка и сауна и зал в подвале", RoomType.Pool, -1)]
+    [InlineData("8 соток, бассейн и парковка и сауна и зал в подвале", RoomType.Parking, -1)]
+    [InlineData("8 соток, бассейн, парковка, сауна и спортзал в подвале", RoomType.Pool, -1)]
+    [InlineData("8 соток, в подвале сауна, бассейн, парковка", RoomType.Parking, -1)]
+    [InlineData("8 sotok, basseyn i parkovka v podvale", RoomType.Parking, -1)]
+    public void Reads_where_main_rooms_stand(string text, RoomType room, int level) => Assert.Equal(level, Parse(text).RoomLevels[room]);
+
+    [Theory]
+    [InlineData("8 соток, два этажа, все спальни на втором этаже", null, "Bedroom:1:*")]
+    [InlineData("8 соток, спальни на втором этаже", null, "Bedroom:1:*")]
+    [InlineData("8 соток, 3 спальни, спальня на первом этаже", 3, "Bedroom:0:1")]
+    [InlineData("8 соток, две спальни на втором этаже и одна на первом", 3, "Bedroom:1:2 Bedroom:0:1")]
+    [InlineData("8 соток, три спальни, одна на первом этаже", 3, "Bedroom:0:1")]
+    [InlineData("8 sotok, dva etazha, spalni na pervom etazhe", null, "Bedroom:0:*")]
+    [InlineData("8 sotok, tri spalni, glavnaya spalnya na pervom etazhe", 3, "MasterBedroom:0:1")]
+    [InlineData("8 соток, на первом этаже кухня и две спальни", 2, "Bedroom:0:2")]
+    [InlineData("8 соток, детская на втором этаже, санузел в подвале", null, "ChildrenRoom:1:1 Bathroom:-1:1")]
+    [InlineData("8 соток, три спальни, сауна в подвале", 3, "")]
+    [InlineData("8 соток два этажа в подвале сауна три спальни терраса", 3, "")]
+    [InlineData("8 соток три спальни терраса кабинет на первом этаже", 3, "")]
+    public void Reads_where_bedrooms_stand(string text, int? bedrooms, string expected)
+    {
+        var brief = Parse(text);
+        Assert.Equal(expected, string.Join(' ', brief.Placements.Select(p => $"{p.Type}:{p.Level}:{p.Count?.ToString() ?? "*"}")));
+        Assert.Equal(bedrooms, brief.Bedrooms);
+    }
+
+    [Fact]
+    public void Bedrooms_can_be_moved_added_and_removed()
+    {
+        var brief = Parse("8 соток, два этажа, три спальни");
+        brief = Parse("одна спальня на первом этаже", brief);
+        Assert.Equal((3, 1), (brief.Bedrooms, brief.Placements.Single().Count));
+        brief = Parse("добавь спальню на первый этаж", brief);
+        Assert.Equal((4, 2), (brief.Bedrooms, brief.Placements.Single().Count));
+        brief = Parse("убери спальню на первом этаже", brief);
+        Assert.Equal((3, 1), (brief.Bedrooms, brief.Placements.Single().Count));
+        brief = Parse("все спальни на втором этаже", brief);
+        Assert.Equal(new RoomPlacement(RoomType.Bedroom, 1, null), brief.Placements.Single());
+        Assert.Equal(2, brief.Floors);
+    }
+
+    [Fact]
+    public void Pool_and_parking_move_between_basement_and_yard()
+    {
+        var inside = Parse("8 соток, бассейн и парковка в подвале");
+        Assert.True(inside.HasIndoorPool && inside.WantsUndergroundParking && inside.Wants(Feature.Basement));
+        var yard = Parse("бассейн во дворе, парковка во дворе", inside);
+        Assert.True(yard.Wants(Feature.Pool) && yard.Wants(Feature.Parking) && !yard.HasIndoorPool && !yard.WantsUndergroundParking);
+        Assert.False(Parse("добавь бассейн", Parse("убери бассейн", inside)).HasIndoorPool);
+    }
+
     [Fact]
     public void Refinement_changes_only_what_was_said()
     {

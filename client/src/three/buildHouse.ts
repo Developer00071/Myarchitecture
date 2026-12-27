@@ -4,6 +4,7 @@ import { Batch } from './batch'
 import { drawItem } from './drawItem'
 import { furnish, itemBox, type Item } from './furnish'
 import { createMaterials } from './materials'
+import { createSigns } from './signs'
 
 export interface Collider { x0: number; x1: number; z0: number; z1: number; y0: number; y1: number }
 export interface Door { pivot: THREE.Object3D; x: number; y: number; z: number; swing: number }
@@ -35,7 +36,7 @@ export function buildHouse(project: Project): HouseModel {
   const levels = building.levels.map((level): LevelModel => {
     const body = new Batch(), ceiling = new Batch(), cut = new Batch()
     const y = level.elevation
-    drawFloors(body, ceiling, level, building)
+    drawFloors(body, ceiling, level, building, items)
     const exteriorEnds = new Set(level.walls.filter((w) => w.isExterior).flatMap((w) => [endKey(w, 'start'), endKey(w, 'end')]))
     const model = new THREE.Group()
     for (const wall of level.walls) drawWall(body, cut, model, wall, level, exteriorEnds)
@@ -64,6 +65,8 @@ export function buildHouse(project: Project): HouseModel {
   const roofBatch = new Batch()
   if (isHouse) drawRoof(roofBatch, project)
   const roof = roofBatch.build(materials)
+  const signs = createSigns(building)
+  for (const level of levels) level.body.add(...signs.of(level.index))
   const siteBatch = new Batch()
   if (site) drawSite(siteBatch, project, colliders)
   else drawCity(siteBatch, project, groundY)
@@ -76,6 +79,7 @@ export function buildHouse(project: Project): HouseModel {
     dispose() {
       root.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose() })
       for (const m of Object.values(materials)) { m.map?.dispose(); m.dispose() }
+      signs.dispose()
     },
   }
 
@@ -119,7 +123,7 @@ export function buildHouse(project: Project): HouseModel {
     function wallMaterial(room: Room | null, side: 'low' | 'high') {
       if (!room) return 'facade'
       if (room.type === 'Sauna') return 'floor'
-      if (room.type === 'Garage') return 'concrete'
+      if (room.type === 'Garage' || room.type === 'Parking') return 'concrete'
       if (room.isWet) return 'wallTile'
       return room === accent && wall.isVertical && side === 'high' ? 'accentWall' : 'wall'
     }
@@ -215,16 +219,44 @@ const endKey = (w: Wall, end: 'start' | 'end') => {
 }
 
 function floorMaterial(room: Room) {
-  if (room.type === 'Garage' || room.type === 'Boiler' || room.type === 'Workshop') return 'concrete'
+  if (room.type === 'Garage' || room.type === 'Parking' || room.type === 'Boiler' || room.type === 'Workshop') return 'concrete'
   return room.isWet || room.type === 'Kitchen' || room.type === 'Entrance' || room.type === 'WinterGarden' ? 'tile' : 'floor'
 }
 
-function drawFloors(b: Batch, ceiling: Batch, level: Level, building: Building) {
+/** Чаша бассейна: внизу дома она утоплена в пол, а над другим этажом стоит на полу. */
+function drawPool(b: Batch, room: Room, pool: Rect, y: number, sunken: boolean) {
+  const r = room.bounds, w = 0.12
+  const top = sunken ? y + 0.03 : y + 0.55, bottom = sunken ? y - 1.4 : y
+  if (sunken) {
+    b.box('tile', r.x, y - 0.03, r.z, r.right, y, pool.z)
+    b.box('tile', r.x, y - 0.03, pool.bottom, r.right, y, r.bottom)
+    b.box('tile', r.x, y - 0.03, pool.z, pool.x, y, pool.bottom)
+    b.box('tile', pool.right, y - 0.03, pool.z, r.right, y, pool.bottom)
+  } else b.box('tile', r.x, y - 0.03, r.z, r.right, y, r.bottom)
+  b.box('white', pool.x, bottom, pool.z, pool.right, top, pool.z + w)
+  b.box('white', pool.x, bottom, pool.bottom - w, pool.right, top, pool.bottom)
+  b.box('white', pool.x, bottom, pool.z + w, pool.x + w, top, pool.bottom - w)
+  b.box('white', pool.right - w, bottom, pool.z + w, pool.right, top, pool.bottom - w)
+  b.box('blue', pool.x + w, bottom, pool.z + w, pool.right - w, bottom + 0.02, pool.bottom - w)
+  b.box('water', pool.x + w, top - 0.14, pool.z + w, pool.right - w, top - 0.1, pool.bottom - w)
+  for (const x of [pool.right - 0.75, pool.right - 0.35]) {
+    b.box('steel', x, bottom, pool.bottom - w - 0.05, x + 0.04, y + 0.95, pool.bottom - w - 0.01)
+    b.box('steel', x, y + 0.91, pool.bottom - w - 0.05, x + 0.04, y + 0.95, pool.bottom + 0.2)
+  }
+}
+
+function drawFloors(b: Batch, ceiling: Batch, level: Level, building: Building, items: Item[]) {
   const y = level.elevation
   const stairs = building.staircase
   for (const room of level.rooms) {
     if (room.isOutdoor) continue
     const r = room.bounds
+    if (room.type === 'Pool') {
+      const box = itemBox(items.find((i) => i.kind === 'pool' && i.level === level.index)!)
+      drawPool(b, room, { x: box.x0, z: box.z0, right: box.x1, bottom: box.z1, width: box.x1 - box.x0, depth: box.z1 - box.z0 }, y, level.index === building.levels[0].index)
+      ceiling.box('ceiling', r.x, y + CLEAR, r.z, r.right, y + 2.96, r.bottom)
+      continue
+    }
     const hole = room.type === 'Stairs' && stairs
     if (!hole || level.index === stairs.bottomLevel) b.box(floorMaterial(room), r.x, y - 0.03, r.z, r.right, y, r.bottom)
     if (!hole || level.index === stairs.topLevel) ceiling.box('ceiling', r.x, y + CLEAR, r.z, r.right, y + 2.96, r.bottom)
@@ -384,6 +416,11 @@ function drawSite(b: Batch, project: Project, colliders: Collider[]) {
   if (garage) gates.push([garage.x + 0.2, garage.right - 0.2])
   const parking = site!.items.find((i) => i.type === 'Parking')?.bounds
   if (parking) gates.push([parking.x, parking.right])
+  const lift = site!.items.find((i) => i.type === 'CarLift')?.bounds
+  if (lift) {
+    gates.push([lift.x, Math.min(lift.right, door - 0.95)])
+    b.box('paving', lift.x, y - 0.05, lift.bottom, lift.right, y + 0.015, plot.bottom)
+  }
   if (site!.hasFence) {
     const section = (x0: number, z0: number, x1: number, z1: number) => {
       const alongX = Math.abs(x1 - x0) > Math.abs(z1 - z0)
@@ -398,7 +435,7 @@ function drawSite(b: Batch, project: Project, colliders: Collider[]) {
     section(plot.x, plot.z, plot.x, plot.bottom)
     section(plot.right, plot.z, plot.right, plot.bottom)
     let x = plot.x
-    for (const [g0, g1] of gates.sort((p, q) => p[0] - q[0])) { section(x, plot.bottom, g0, plot.bottom); x = g1 }
+    for (const [g0, g1] of gates.sort((p, q) => p[0] - q[0])) { section(x, plot.bottom, g0, plot.bottom); x = Math.max(x, g1) }
     section(x, plot.bottom, plot.right, plot.bottom)
   }
 
@@ -481,6 +518,16 @@ function drawSite(b: Batch, project: Project, colliders: Collider[]) {
         b.box('roof', r.x - 0.1, y + 2.5, r.z - 0.1, r.right + 0.1, y + 2.62, r.bottom - 0.1)
         break
       }
+      case 'CarLift':
+        // Платформа вровень с двором; под ней шахта в подземную парковку.
+        b.box('steel', r.x, y, r.z, r.right, y + 0.03, r.bottom)
+        b.box('asphalt', r.x + 0.12, y, r.z + 0.12, r.right - 0.12, y + 0.045, r.bottom - 0.12)
+        for (let z = r.z + 0.3; z < r.bottom - 0.4; z += 0.5) for (const x of [r.x + 0.2, r.right - 0.35]) b.box('accent', x, y, z, x + 0.15, y + 0.05, z + 0.25)
+        for (const x of [r.x + 0.06, r.right - 0.06]) {
+          b.block('frame', x, y, r.z + 0.06, 0.12, 1.1, 0.12)
+          b.block('lamp', x, y + 1.1, r.z + 0.06, 0.12, 0.06, 0.12)
+        }
+        break
       case 'Gazebo': {
         b.box('deck', r.x, y, r.z, r.right, y + 0.14, r.bottom)
         for (const x of [r.x + 0.1, r.right - 0.1]) for (const z of [r.z + 0.1, r.bottom - 0.1]) b.block('facadeAccent', x, y, z, 0.13, 2.5, 0.13)

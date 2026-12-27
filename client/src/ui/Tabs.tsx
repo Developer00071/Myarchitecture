@@ -118,34 +118,64 @@ const INSIDE: Extra[] = [
 ]
 
 const ROOM_TYPES = new Set(['Sauna', 'Gym', 'Cinema', 'GameRoom', 'Office', 'Library', 'GuestRoom', 'PrayerRoom', 'WinterGarden', 'Laundry', 'Pantry'])
+/** Что можно поставить и в дом, и во двор. */
+const YARD_TOO = new Set(['Sauna', 'Pool', 'Parking'])
+const plural = (n: number) => (n % 10 === 1 && n % 100 !== 11 ? 'спальня' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'спальни' : 'спален')
 
-/** Выбор этажа для каждой добавленной комнаты; отправляет ту же фразу, которую можно сказать. */
+/** Выбор этажа для комнат; отправляет те же фразы, которые можно сказать. */
 function Places({ project, busy, onSubmit }: { project: Project; busy: boolean; onSubmit: (text: string) => void }) {
   const { levels } = project.building
-  const features = project.brief.features
-  const rooms = INSIDE.filter(([f]) => ROOM_TYPES.has(f) && (features.includes(f) || (f === 'Sauna' && features.includes('YardSauna'))))
-  if (!project.site || rooms.length === 0) return null
+  const { features, placements = [] } = project.brief
+  if (!project.site) return null
+  const has = (f: string) => features.includes(f) || (f === 'Sauna' && features.includes('YardSauna'))
+  const rooms: [string, string][] = [
+    ['Kitchen', 'Кухня'], ['Living', 'Гостиная'],
+    ...[...YARD, ...INSIDE].filter(([f]) => (ROOM_TYPES.has(f) || YARD_TOO.has(f)) && has(f)).map(([f, name]): [string, string] => [f, name]),
+  ]
   const floors = levels.filter((l) => l.index >= 0)
+  const where = (index: number) => (index < 0 ? 'в подвале' : `на ${index + 1}-м этаже`)
+  const bedrooms = floors.map((l) => ({ level: l, count: l.rooms.filter((r) => r.type === 'Bedroom' || r.type === 'MasterBedroom').length }))
+  const total = bedrooms.reduce((s, b) => s + b.count, 0)
+  const change = (index: number, by: number) => {
+    const counts = bedrooms.map(({ level, count }) => {
+      // Главная спальня, которой назвали этаж, уже учтена отдельно.
+      const own = placements.some((p) => p.type === 'MasterBedroom' && p.level === level.index) ? 1 : 0
+      const n = Math.max(0, count + (level.index === index ? by : 0) - own)
+      return `${n} ${plural(n)} ${where(level.index)}`
+    })
+    onSubmit([`всего ${total + by} ${plural(total + by)}`, ...counts].join(', '))
+  }
   return (
     <section className="extras">
       <h2>Где стоит</h2>
       <ul className="places">
         {rooms.map(([feature, name]) => {
-          const inYard = feature === 'Sauna' && features.includes('YardSauna')
           const level = levels.find((l) => l.rooms.some((r) => r.type === feature))?.index
+          const inYard = YARD_TOO.has(feature) && level === undefined && (feature !== 'Sauna' || features.includes('YardSauna'))
           return (
             <li key={feature}>
               <label>{name}
-                <select disabled={busy} value={inYard ? 'yard' : level ?? ''} onChange={(e) => onSubmit(`${name.toLowerCase()} ${e.target.value === 'yard' ? 'во дворе' : e.target.value === '-1' ? 'в подвале' : `на ${Number(e.target.value) + 1}-м этаже`}`)}>
+                <select disabled={busy} value={inYard ? 'yard' : level ?? ''} onChange={(e) => onSubmit(`${name.toLowerCase()} ${e.target.value === 'yard' ? 'во дворе' : where(Number(e.target.value))}`)}>
                   {level === undefined && !inYard && <option value="">Не поместилась</option>}
-                  <option value="-1">Подвал</option>
-                  {floors.map((l) => <option key={l.index} value={l.index}>{l.name}</option>)}
-                  {feature === 'Sauna' && <option value="yard">Во дворе</option>}
+                  {feature !== 'Living' && <option value="-1">Подвал</option>}
+                  {feature !== 'Parking' && floors.map((l) => <option key={l.index} value={l.index}>{l.name}</option>)}
+                  {YARD_TOO.has(feature) && <option value="yard">Во дворе</option>}
                 </select>
               </label>
             </li>
           )
         })}
+      </ul>
+      <h3>Спальни</h3>
+      <ul className="floor-counts">
+        {bedrooms.map(({ level, count }) => (
+          <li key={level.index}>
+            <span>{level.name}</span>
+            <button disabled={busy || count === 0 || total === 1} aria-label={`Убрать спальню: ${level.name.toLowerCase()}`} onClick={() => change(level.index, -1)}>−</button>
+            <b>{count}</b>
+            <button disabled={busy || total >= 12} aria-label={`Добавить спальню: ${level.name.toLowerCase()}`} onClick={() => change(level.index, 1)}>+</button>
+          </li>
+        ))}
       </ul>
     </section>
   )

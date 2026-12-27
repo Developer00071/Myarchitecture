@@ -8,7 +8,8 @@ public enum RoomType
     MasterBedroom, Bedroom, ChildrenRoom, GuestRoom,
     Bathroom, Ensuite, Wardrobe, Laundry, Pantry, Boiler,
     Office, Library, Gym, Sauna, Cinema, GameRoom, PrayerRoom, WinterGarden, Workshop,
-    Garage, Terrace, Balcony
+    Garage, Terrace, Balcony,
+    Pool, Parking
 }
 
 public sealed record Room(string Id, string Name, RoomType Type, Rect Bounds)
@@ -16,7 +17,9 @@ public sealed record Room(string Id, string Name, RoomType Type, Rect Bounds)
     public double Area => Math.Round(Bounds.Area, 1);
     /// <summary>Терраса и балкон: пол есть, стен и потолка нет.</summary>
     public bool IsOutdoor => Type is RoomType.Terrace or RoomType.Balcony;
-    public bool IsWet => Type is RoomType.Bathroom or RoomType.Ensuite or RoomType.Laundry or RoomType.Sauna;
+    public bool IsWet => Type is RoomType.Bathroom or RoomType.Ensuite or RoomType.Laundry or RoomType.Sauna or RoomType.Pool;
+    /// <summary>Место для машин: без отопления и чистовой отделки, в жилую площадь не входит.</summary>
+    public bool IsForCars => Type is RoomType.Garage or RoomType.Parking;
 }
 
 public enum OpeningKind { Passage, Door, EntranceDoor, GlassDoor, GarageGate, Window }
@@ -52,10 +55,10 @@ public sealed record Building(
     public IEnumerable<Room> Rooms => Levels.SelectMany(l => l.Rooms);
 
     /// <summary>Площадь помещений без гаража, террас и балконов.</summary>
-    public double LivingArea => Math.Round(Rooms.Where(r => !r.IsOutdoor && r.Type != RoomType.Garage).Sum(r => r.Bounds.Area));
+    public double LivingArea => Math.Round(Rooms.Where(r => !r.IsOutdoor && !r.IsForCars).Sum(r => r.Bounds.Area));
 }
 
-public enum SiteItemType { Pool, Gazebo, Barbecue, Garden, Playground, Jacuzzi, Fountain, SportsCourt, Parking, Sauna }
+public enum SiteItemType { Pool, Gazebo, Barbecue, Garden, Playground, Jacuzzi, Fountain, SportsCourt, Parking, Sauna, CarLift }
 
 public sealed record SiteItem(SiteItemType Type, string Name, Rect Bounds);
 

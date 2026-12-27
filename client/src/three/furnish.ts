@@ -5,7 +5,7 @@ export type ItemKind =
   | 'counter' | 'fridge' | 'diningTable' | 'bed' | 'singleBed' | 'wardrobe' | 'desk' | 'bookshelf' | 'toyBox'
   | 'tub' | 'shower' | 'toilet' | 'sink' | 'rack' | 'washer' | 'boiler' | 'bench' | 'console'
   | 'treadmill' | 'weightBench' | 'dumbbells' | 'saunaBench' | 'saunaStove' | 'screen' | 'cinemaSeats'
-  | 'billiard' | 'prayerRug' | 'workbench' | 'car' | 'loungeSet' | 'cafeSet'
+  | 'billiard' | 'prayerRug' | 'workbench' | 'car' | 'loungeSet' | 'cafeSet' | 'pool'
 
 /** Центр задней кромки предмета, поворот и размеры. Предмет «смотрит» в локальное +Z. */
 export interface Item { kind: ItemKind; level: number; x: number; z: number; rot: number; w: number; d: number; solid: boolean }
@@ -107,6 +107,11 @@ class RoomLayout {
     const box = itemBox(item)
     if (!solid) return box.x0 > this.in.x0 && box.x1 < this.in.x1 && box.z0 > this.in.z0 && box.z1 < this.in.z1 ? (this.items.push(item), item) : null
     return this.fits(box) ? this.keep(item) : null
+  }
+
+  /** Ставит предмет в центр комнаты, оставляя вокруг ровную дорожку. */
+  center(kind: ItemKind, w: number, d: number): Item {
+    return this.keep({ kind, level: this.level.index, w, d, solid: true, rot: 0, x: (this.in.x0 + this.in.x1) / 2, z: (this.in.z0 + this.in.z1 - d) / 2 })
   }
 
   sideOf(item: Item): Side {
@@ -248,7 +253,10 @@ function furnishRoom(room: Room, level: Level, project: Project): Item[] {
     case 'Hall':
       r.wall('console', 1.1, 0.3, ['front', 'back'], { at: 0.6 })
       break
-    case 'Garage':
+    case 'Pool':
+      r.center('pool', room.bounds.width - 1.8, room.bounds.depth - 1.6)
+      break
+    case 'Garage': case 'Parking':
       r.wall('car', 1.9, 4.5, ['back'], { at: r.width > 5 ? 0.15 : 0.5 })
       if (r.width > 5) r.wall('car', 1.9, 4.5, ['back'], { at: 0.85 })
       r.wall('bookshelf', 1.4, 0.4, ['right', 'left', 'back'], { tall: true, at: 0 })

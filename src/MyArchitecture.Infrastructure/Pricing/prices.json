@@ -56,6 +56,8 @@
     "sauna": { "name": "Оборудование сауны", "unit": "шт", "priceUsd": 3000 },
     "decking": { "name": "Террасная доска", "unit": "м²", "priceUsd": 38 },
     "pool": { "name": "Бассейн", "unit": "м²", "priceUsd": 460 },
+    "indoorPool": { "name": "Бассейн в доме с осушением воздуха", "unit": "м²", "priceUsd": 620 },
+    "carLift": { "name": "Подъёмник для машин", "unit": "шт", "priceUsd": 16000 },
     "gazebo": { "name": "Беседка", "unit": "м²", "priceUsd": 130 },
     "barbecue": { "name": "Мангальная зона", "unit": "шт", "priceUsd": 850 },
     "playground": { "name": "Детская площадка", "unit": "шт", "priceUsd": 1300 },

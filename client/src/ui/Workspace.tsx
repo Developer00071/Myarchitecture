@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { HouseScene, type View } from '../three/HouseScene'
 import type { WalkState } from '../three/WalkControls'
-import type { Project, ProjectResult, Room } from '../types'
+import { destination, stairsOf } from '../phrases'
+import type { ProjectResult, Room } from '../types'
 import { AddTab, DesignTab, EstimateTab, RoomsTab } from './Tabs'
 import { SitePlan } from './SitePlan'
 import { Icon } from './Icon'
@@ -11,21 +12,6 @@ import { VoiceInput } from './VoiceInput'
 
 type Tab = 'plan' | 'rooms' | 'estimate' | 'design' | 'add'
 const TABS: [Tab, string][] = [['plan', 'План'], ['rooms', 'Комнаты'], ['estimate', 'Смета'], ['design', 'Дизайн'], ['add', 'Добавить']]
-
-/** «Покажи кухню» ведёт в комнату; всё остальное считается правкой проекта. */
-function roomFromPhrase(text: string, project: Project): Room | null {
-  const phrase = text.toLowerCase().replaceAll('ё', 'е')
-  const command = phrase.match(/(?:^|\s)(?:покажи|перейди|зайди|зайти|иди|пойдем|открой|отведи|pokazhi|pereydi|zaydi)\s+(.*)/)
-  if (!command) return null
-  const words = command[1].split(/[^а-я0-9]+/).filter((w) => w.length > 3 || /^\d+$/.test(w))
-  let best: Room | null = null, score = 0
-  for (const room of project.building.levels.flatMap((l) => l.rooms)) {
-    const name = room.name.toLowerCase().replaceAll('ё', 'е').split(/[^а-я0-9]+/)
-    const s = words.filter((w) => name.some((n) => (/^\d+$/.test(w) ? n === w : n.length > 3 && n.slice(0, 4) === w.slice(0, 4)))).length
-    if (s > score && words.some((w) => !/^\d+$/.test(w) && name.some((n) => n.slice(0, 4) === w.slice(0, 4)))) { best = room; score = s }
-  }
-  return best
-}
 
 export function Workspace({ result, busy, error, onSubmit, onHome, speaking, onSpeak, voiceOn, onToggleVoice }: {
   result: ProjectResult; busy: string | null; error: string | null
@@ -41,12 +27,28 @@ export function Workspace({ result, busy, error, onSubmit, onHome, speaking, onS
   const [walk, setWalk] = useState<{ roomId: string | null; stamp: number } | null>(null)
   const [here, setHere] = useState<{ level: number; room: Room | null }>({ level: 0, room: null })
   const [panelOpen, setPanelOpen] = useState(() => innerWidth > 900)
+  const [notice, setNotice] = useState<string | null>(null)
   const marker = useRef<SVGGElement>(null)
   const last = useRef<{ level: number; room: string | null }>({ level: 0, room: null })
 
   useEffect(() => { setSelected(null); setWalk(null); if (!project.site) setSiteShown(false); setView((v) => (v === 'all' || project.building.levels.some((l) => l.index === v) ? v : 'all')) }, [project])
 
-  const enter = useCallback((roomId: string | null = null) => setWalk({ roomId, stamp: Date.now() }), [])
+  const enter = useCallback((roomId: string | null = null) => { setNotice(null); setWalk({ roomId, stamp: Date.now() }) }, [])
+  const enterLevel = useCallback((index: number) => {
+    const level = project.building.levels.find((l) => l.index === index)
+    if (level) enter(index === 0 && !walk ? null : stairsOf(level)?.id ?? null)
+  }, [project, enter, walk])
+
+  useEffect(() => {
+    if (!walk) return
+    const key = (e: KeyboardEvent) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
+      if (e.code === 'KeyR') enterLevel(last.current.level + 1)
+      if (e.code === 'KeyF') enterLevel(last.current.level - 1)
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [walk, enterLevel])
   const leave = useCallback(() => setWalk(null), [])
   const pick = useCallback((room: Room) => {
     const level = project.building.levels.find((l) => l.rooms.some((r) => r.id === room.id))!
@@ -64,9 +66,10 @@ export function Workspace({ result, busy, error, onSubmit, onHome, speaking, onS
   }, [])
 
   const handle = (text: string) => {
-    const room = roomFromPhrase(text, project)
-    if (room) enter(room.id)
-    else onSubmit(text)
+    const goal = destination(text, project)
+    setNotice(goal && 'missing' in goal ? goal.missing : null)
+    if (!goal) onSubmit(text)
+    else if ('room' in goal) enter(goal.room?.id ?? null)
   }
 
   const planLevel = project.building.levels.find((l) => l.index === (view === 'all' ? 0 : view)) ?? project.building.levels[0]
@@ -131,8 +134,8 @@ export function Workspace({ result, busy, error, onSubmit, onHome, speaking, onS
           </div>
 
           <div className="scene-bottom">
-            <button className="enter" onClick={() => enter(selected)}><Icon name="walk" />{selectedRoom ? `Зайти: ${selectedRoom.name.toLowerCase()}` : 'Зайти внутрь'}</button>
-            <VoiceInput busy={busy} error={error} placeholder="Что изменить? Например: добавь бассейн" action="Изменить" onSubmit={handle} />
+            <button className="enter" onClick={() => (selected || view === 'all' ? enter(selected) : enterLevel(view))}><Icon name="walk" />{selectedRoom ? `Зайти: ${selectedRoom.name.toLowerCase()}` : view === 'all' || !project.building.staircase ? 'Зайти внутрь' : `Зайти: ${planLevel.name.toLowerCase()}`}</button>
+            <VoiceInput busy={busy} error={notice ?? error} placeholder="Что изменить? Например: добавь бассейн" action="Изменить" onSubmit={handle} />
           </div>
         </>
       )}
@@ -149,15 +152,13 @@ export function Workspace({ result, busy, error, onSubmit, onHome, speaking, onS
           </div>
           <div className="walk-map">
             <Plan project={project} level={walkLevel} selected={here.room?.id} onPick={(room) => enter(room.id)} compact marker={marker} />
-            {project.building.levels.length > 1 && (
-              <div className="walk-floors">
-                {project.building.levels.map((l) => (
-                  <button key={l.index} aria-pressed={l.index === here.level} onClick={() => enter(l.rooms.find((r) => r.type === 'Stairs')!.id)}>{l.name}</button>
-                ))}
-              </div>
-            )}
           </div>
-          <p className="walk-help">W A S D или стрелки — идти, мышь — смотреть, Shift — быстрее. Нажмите комнату на плане, чтобы оказаться в ней.</p>
+          {project.building.levels.length > 1 && (
+            <div className="walk-floors" role="group" aria-label="Перейти на этаж">
+              {project.building.levels.toReversed().map((l) => <button key={l.index} aria-pressed={l.index === here.level} onClick={() => enterLevel(l.index)}>{l.name}</button>)}
+            </div>
+          )}
+          <p className="walk-help">W A S D или стрелки — идти, мышь — смотреть, Shift — быстрее.{project.building.levels.length > 1 && ' R — этаж выше, F — этаж ниже.'} Esc освобождает мышь: можно нажать комнату на плане и оказаться в ней.</p>
           <Joystick />
         </>
       )}

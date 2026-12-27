@@ -55,7 +55,8 @@ internal static partial class SpeechNormalizer
         s = DigitOrdinal().Replace(s, "$1-й");
         s = Punctuation().Replace(s, " , ");
         s = DigitThenLetter().Replace(s, "$1 $2");
-        return ReplaceNumbers(s.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        s = ReplaceNumbers(s.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        return OnFloor().Replace(s, "на $1-й $2");
     }
 
     private static string ReplaceNumbers(string[] words)
@@ -141,6 +142,8 @@ internal static partial class SpeechNormalizer
     [GeneratedRegex(@"(\d+)\s*-?\s*(?:[хм]\s*-?\s*)?((?:этаж|комнат|уров|спаль?н)\w*)")] private static partial Regex DigitAdjective();
     [GeneratedRegex(@"\b(одно|двух|трех|четырех|пяти|шести|семи|восьми|девяти)((?:этаж|комнат|уров|спаль?н|ярус)\w*)")] private static partial Regex WordAdjective();
     [GeneratedRegex(@"\b(\d+)\s*-\s*(?:й|я|м|ом|ый|ой|ем|го|е)\b")] private static partial Regex DigitOrdinal();
+    // «Сауна на 2 этаже» — это второй этаж, а «дом на 2 этажа» — их число.
+    [GeneratedRegex(@"(?<!\bдом\w* )\bна (\d+) (этаже?)\b")] private static partial Regex OnFloor();
     [GeneratedRegex(@"[,;:!?()""«»]|\.(?!\d)")] private static partial Regex Punctuation();
     [GeneratedRegex(@"(\d)(сот|кв|м2|м²)")] private static partial Regex DigitThenLetter();
     [GeneratedRegex(@"^(?:ый|ий|ой|ом|ем|ьем|ого|его|ьего|ая|ья|ую|ью|ое|ье|ей|ьей|ым|ьим)$")] private static partial Regex OrdinalEnding();

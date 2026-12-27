@@ -92,7 +92,7 @@ public sealed class EstimateCalculator
 
         var openings = above.SelectMany(l => l.Walls).SelectMany(w => w.Openings).ToList();
         Add(Openings, "window", openings.Where(o => o.Kind is OpeningKind.Window or OpeningKind.GlassDoor).Sum(o => o.Area));
-        Add(Openings, "garageGate", openings.Count(o => o.Kind == OpeningKind.GarageGate));
+        Add(Openings, "garageGate", b.Levels.SelectMany(l => l.Walls).SelectMany(w => w.Openings).Count(o => o.Kind == OpeningKind.GarageGate));
         if (b.Staircase is { } stairs) Add(Frame, "stairs", stairs.TopLevel - stairs.BottomLevel);
     }
 
@@ -106,7 +106,7 @@ public sealed class EstimateCalculator
         Add(Openings, "entranceDoor", openings.Count(o => o.Kind == OpeningKind.EntranceDoor));
         Add(Openings, "door", openings.Count(o => o.Kind == OpeningKind.Door));
 
-        var finishes = b.Rooms.Where(r => !r.IsOutdoor && r.Type != RoomType.Garage).Select(r => RoomFinish.Measure(r, b)).ToList();
+        var finishes = b.Rooms.Where(r => !r.IsOutdoor && !r.IsForCars).Select(r => RoomFinish.Measure(r, b)).ToList();
         Add(Finish, "plaster", finishes.Sum(f => f.Plaster));
         Add(Finish, "paint", finishes.Sum(f => f.Paint));
         Add(Finish, "parquet", finishes.Sum(f => f.Parquet));
@@ -127,6 +127,8 @@ public sealed class EstimateCalculator
     {
         if (brief.Wants(Feature.Fireplace)) Add(Extras, "fireplace", 1);
         Add(Extras, "sauna", b.Rooms.Count(r => r.Type == RoomType.Sauna));
+        // Вокруг чаши остаётся дорожка, поэтому вода занимает не всю комнату.
+        Add(Extras, "indoorPool", b.Rooms.Where(r => r.Type == RoomType.Pool).Sum(r => (r.Bounds.Width - 1.8) * (r.Bounds.Depth - 1.6)));
         var outdoor = b.Rooms.Where(r => r.IsOutdoor).ToList();
         if (brief.Kind == PropertyKind.House) Add(Extras, "decking", outdoor.Sum(r => r.Bounds.Area));
         if (site is null) return;
@@ -141,6 +143,7 @@ public sealed class EstimateCalculator
         Add(Extras, "fountain", site.Items.Count(i => i.Type == SiteItemType.Fountain));
         Add(Extras, "sportsCourt", Area(SiteItemType.SportsCourt));
         Add(Extras, "parking", Area(SiteItemType.Parking));
+        Add(Extras, "carLift", site.Items.Count(i => i.Type == SiteItemType.CarLift));
         Add(Extras, "garden", Area(SiteItemType.Garden));
         if (site.HasFence) Add(Extras, "fence", 2 * (site.Plot.Width + site.Plot.Depth) - 4);
         Add(Extras, "paving", (site.Plot.Bottom - b.Depth) * (b.Rooms.Any(r => r.Type == RoomType.Garage) ? 5.5 : 2));
@@ -169,7 +172,7 @@ public sealed class EstimateCalculator
         if (room.IsOutdoor) return Math.Round(WithLabor(Extras, Price("decking", room.Bounds.Area)));
         var f = RoomFinish.Measure(room, building);
         var finish = Price("plaster", f.Plaster) + Price("paint", f.Paint) + Price("parquet", f.Parquet) + Price("tile", f.Tile) + Price("ceiling", f.Ceiling);
-        var systems = Price("electrics", room.Bounds.Area) + (room.Type == RoomType.Garage ? 0 : Price("heating", room.Bounds.Area));
+        var systems = Price("electrics", room.Bounds.Area) + (room.IsForCars ? 0 : Price("heating", room.Bounds.Area));
         if (f.IsBathroom) systems += Price("bathroomSet", 1);
         if (room.Type == RoomType.Kitchen) systems += Price("kitchenPlumbing", 1);
         return Math.Round(WithLabor(Finish, finish) + WithLabor(Systems, systems));
@@ -183,8 +186,8 @@ public sealed class EstimateCalculator
             var openings = building.Levels.SelectMany(l => l.Walls).Where(w => w.Touches(room.Id)).Sum(w => w.Openings.Sum(o => o.Area));
             var walls = Math.Max(0, 2 * (room.Bounds.Width + room.Bounds.Depth) * ClearHeight - openings);
             var bathroom = room.Type is RoomType.Bathroom or RoomType.Ensuite;
-            var tiledWalls = bathroom || room.Type == RoomType.Sauna ? walls : 0;
-            var tiledFloor = room.IsWet || room.Type is RoomType.Kitchen or RoomType.Entrance or RoomType.Boiler or RoomType.Garage;
+            var tiledWalls = bathroom || room.Type is RoomType.Sauna or RoomType.Pool ? walls : 0;
+            var tiledFloor = room.IsWet || room.Type is RoomType.Kitchen or RoomType.Entrance or RoomType.Boiler || room.IsForCars;
             return new RoomFinish(walls, walls - tiledWalls, tiledFloor ? 0 : area, (tiledFloor ? area : 0) + tiledWalls, area, bathroom);
         }
     }

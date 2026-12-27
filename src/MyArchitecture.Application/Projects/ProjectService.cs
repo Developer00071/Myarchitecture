@@ -1,4 +1,6 @@
 using MyArchitecture.Application.Abstractions;
+using MyArchitecture.Domain.Briefs;
+using MyArchitecture.Domain.Buildings;
 using MyArchitecture.Domain.Projects;
 
 namespace MyArchitecture.Application.Projects;
@@ -32,7 +34,7 @@ public sealed class ProjectService(IBriefParser parser, IPriceBookProvider price
     {
         if (Clean(text) is not { } phrase) return ProjectError.EmptyText;
         if (await projects.FindAsync(id, cancellationToken) is not { } current) return ProjectError.NotFound;
-        if (parser.Parse(phrase, current.Brief) is not { } brief) return ProjectError.NotUnderstood;
+        if (ParseChange(phrase, current) is not { } brief) return ProjectError.NotUnderstood;
 
         var updated = current.Refine(phrase, brief, await prices.GetAsync(cancellationToken), clock.GetUtcNow());
         await projects.SaveAsync(updated, cancellationToken);
@@ -41,6 +43,20 @@ public sealed class ProjectService(IBriefParser parser, IPriceBookProvider price
 
     public async Task<Outcome> GetAsync(Guid id, CancellationToken cancellationToken) =>
         await projects.FindAsync(id, cancellationToken) is { } project ? Outcome.Ok(project) : ProjectError.NotFound;
+
+    /// <summary>«Добавь спальню» считаем от числа спален в построенном доме, даже если человек его не называл.</summary>
+    private DesignBrief? ParseChange(string phrase, HouseProject project)
+    {
+        var before = project.Brief;
+        var bedrooms = before.Bedrooms ?? project.Building.Rooms.Count(r => r.Type is RoomType.Bedroom or RoomType.MasterBedroom);
+        var bathrooms = before.Bathrooms ?? project.Building.Rooms.Count(r => r.Type is RoomType.Bathroom or RoomType.Ensuite);
+        if (parser.Parse(phrase, before with { Bedrooms = bedrooms, Bathrooms = bathrooms }) is not { } after) return null;
+        return after with
+        {
+            Bedrooms = after.Bedrooms == bedrooms ? before.Bedrooms : after.Bedrooms,
+            Bathrooms = after.Bathrooms == bathrooms ? before.Bathrooms : after.Bathrooms
+        };
+    }
 
     private static string? Clean(string? text)
     {
