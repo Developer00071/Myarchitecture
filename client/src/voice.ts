@@ -68,6 +68,9 @@ export function useVoiceInput(onPhrase: (text: string) => void) {
 const synth = 'speechSynthesis' in window ? window.speechSynthesis : null
 synth?.getVoices()
 
+/** Есть ли в браузере русский голос. */
+export const canSpeak = () => !!synth?.getVoices().some((v) => v.lang.startsWith('ru'))
+
 /** Читает текст по предложениям: длинную фразу Chrome обрывает через 15 секунд. */
 export function speak(text: string, onEnd: () => void) {
   if (!synth) { onEnd(); return }

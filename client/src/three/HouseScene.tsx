@@ -1,8 +1,6 @@
-import { Html, OrbitControls } from '@react-three/drei'
+import { Html, OrbitControls, PerformanceMonitor } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { EffectComposer, N8AO, ToneMapping } from '@react-three/postprocessing'
-import { ToneMappingMode } from 'postprocessing'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
@@ -27,13 +25,15 @@ interface Props {
 }
 
 export function HouseScene(props: Props) {
+  // На слабой видеокарте снижаем разрешение, а не частоту кадров.
+  const [dpr, setDpr] = useState(1.25)
   return (
-    <Canvas shadows="percentage" dpr={[1, 1.75]} camera={{ fov: 42, near: 0.08, far: 420 }} gl={{ antialias: false, powerPreference: 'high-performance' }}>
+    <Canvas
+      shadows="percentage" dpr={Math.min(dpr, window.devicePixelRatio)} camera={{ fov: 42, near: 0.08, far: 420 }}
+      gl={{ antialias: true, powerPreference: 'high-performance', toneMapping: THREE.NeutralToneMapping, toneMappingExposure: 0.92 }}
+    >
+      <PerformanceMonitor bounds={() => [28, 52]} flipflops={3} onDecline={() => setDpr((d) => Math.max(0.7, d - 0.2))} onIncline={() => setDpr((d) => Math.min(1.75, d + 0.2))} />
       <Stage {...props} />
-      <EffectComposer multisampling={4} enableNormalPass={false}>
-        <N8AO aoRadius={1.1} intensity={2.4} distanceFalloff={0.8} halfRes quality="medium" color="#10333f" />
-        <ToneMapping mode={ToneMappingMode.AGX} />
-      </EffectComposer>
     </Canvas>
   )
 }
@@ -41,6 +41,13 @@ export function HouseScene(props: Props) {
 function Stage({ project, view, evening = false, walk = null, selectedRoom = null, turntable = false, shift = [0, 0], onMove, onPickRoom }: Props) {
   const house = useMemo(() => buildHouse(project), [project])
   useEffect(() => () => house.dispose(), [house])
+  const { gl, camera } = useThree()
+  const walking = !!walk
+  useEffect(() => {
+    const c = camera as THREE.PerspectiveCamera
+    c.fov = walking ? 66 : 42
+    c.updateProjectionMatrix()
+  }, [camera, walking])
 
   useEffect(() => {
     house.lamp.emissiveIntensity = evening ? 3.2 : 0.7
@@ -51,7 +58,10 @@ function Stage({ project, view, evening = false, walk = null, selectedRoom = nul
       level.ceiling.visible = cut === null || level.index < cut
       level.cut.visible = level.index === cut
     }
-  }, [house, view, walk, evening])
+    // Солнце и стены неподвижны, поэтому карту теней хватает посчитать один раз.
+    gl.shadowMap.autoUpdate = false
+    gl.shadowMap.needsUpdate = true
+  }, [gl, house, view, walk, evening])
 
   const level = typeof view === 'number' ? project.building.levels.find((l) => l.index === view) : undefined
   return (
@@ -141,7 +151,8 @@ function Orbit({ project, house, view, selectedRoom, turntable, shift }: { proje
   const { camera, size } = useThree()
   const goal = useRef<{ target: THREE.Vector3; position: THREE.Vector3 } | null>(null)
   const { building, site } = project
-  const portrait = size.width < size.height
+  // В узком кадре отодвигаемся, чтобы дом помещался по ширине.
+  const fit = Math.round(Math.min(2.4, Math.max(1, (1.15 * size.height) / size.width)) * 5) / 5
 
   useEffect(() => {
     const c = camera as THREE.PerspectiveCamera
@@ -157,10 +168,10 @@ function Orbit({ project, house, view, selectedRoom, turntable, shift }: { proje
     const target = room
       ? new THREE.Vector3(room.r.bounds.x + room.r.bounds.width / 2, room.y, room.r.bounds.z + room.r.bounds.depth / 2)
       : new THREE.Vector3(width / 2, view === 'all' ? building.levels.at(-1)!.elevation * 0.4 + 0.6 : view * building.levelHeight, building.depth / 2)
-    const span = Math.max(width, building.depth * 1.25) * (portrait ? 1.55 : 1)
+    const span = Math.max(width, building.depth * 1.25) * fit
     const position = target.clone()
     if (room) position.add(new THREE.Vector3(1.5, 9, 7))
-    else if (view === 'all') position.add(new THREE.Vector3(-0.62, 0.52, 1.12).multiplyScalar(span * (site ? 1.18 : 1.35)))
+    else if (view === 'all') position.add(new THREE.Vector3(-0.62, 0.52, 1.12).multiplyScalar(span * (turntable ? 1.45 : site ? 1.18 : 1.35)))
     else position.add(new THREE.Vector3(-0.12, 1.3, 0.78).multiplyScalar(span * 1.12))
     goal.current = { target, position }
     if (camera.position.length() < 0.01 || Math.abs(camera.position.y - 1.62) < 0.2 || !controls.current?.target.lengthSq()) {
@@ -169,7 +180,7 @@ function Orbit({ project, house, view, selectedRoom, turntable, shift }: { proje
       goal.current = null
     }
     camera.rotation.order = 'XYZ'
-  }, [house, view, selectedRoom, portrait])
+  }, [house, view, selectedRoom, fit])
 
   useFrame((_, dt) => {
     const c = controls.current
@@ -183,7 +194,7 @@ function Orbit({ project, house, view, selectedRoom, turntable, shift }: { proje
   return (
     <OrbitControls
       ref={controls} makeDefault enableDamping dampingFactor={0.08} minDistance={4} maxDistance={90} maxPolarAngle={project.site ? 1.5 : 2.2}
-      enabled={!turntable} autoRotate={turntable} autoRotateSpeed={0.45} onStart={() => { goal.current = null }}
+      enableRotate={!turntable} enableZoom={!turntable} enablePan={!turntable} autoRotate={turntable} autoRotateSpeed={0.45} onStart={() => { goal.current = null }}
     />
   )
 }

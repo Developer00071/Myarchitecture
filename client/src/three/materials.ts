@@ -52,6 +52,18 @@ const planks = (color: string, rows: number): Paint => (c, s, random) => {
   }
 }
 
+/** Шпон: волокна без стыков, для мебели. */
+const veneer = (color: string): Paint => (c, s, random) => {
+  c.fillStyle = color
+  c.fillRect(0, 0, s, s)
+  for (let i = 0; i < 260; i++) {
+    c.globalAlpha = 0.05 + random() * 0.08
+    c.fillStyle = shade(color, random() > 0.5 ? -0.14 : 0.08)
+    c.fillRect(0, random() * s, s, 0.6 + random() * 3)
+  }
+  c.globalAlpha = 1
+}
+
 const tiles = (color: string, count: number, joint: number, offset = false): Paint => (c, s, random) => {
   c.fillStyle = shade(color, -0.12)
   c.fillRect(0, 0, s, s)
@@ -74,7 +86,7 @@ const speckle = (color: string, strength: number, dots = 9000): Paint => (c, s, 
 
 export type Materials = Record<string, THREE.MeshStandardMaterial>
 
-export function createMaterials(design: Design): Materials {
+export function createMaterials(design: Design, flatRoof: boolean): Materials {
   const p = design.palette
   const solid = (color: string, roughness = 0.8, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness })
   const mapped = (meters: number, paint: Paint, roughness = 0.85) => new THREE.MeshStandardMaterial({ map: texture(meters, paint), roughness })
@@ -86,7 +98,7 @@ export function createMaterials(design: Design): Materials {
   return {
     facade,
     facadeAccent: mapped(1.6, planks(p.facadeAccent, 12)),
-    roof: mapped(1.2, planks(p.roof, 4), 0.7),
+    roof: flatRoof ? mapped(3, speckle(p.roof, 0.05), 0.95) : mapped(1.2, tiles(p.roof, 4, 5, true), 0.75),
     frame: solid(p.frame, 0.5),
     wall: solid(p.wall, 0.95),
     accentWall: solid(p.accentWall, 0.95),
@@ -95,7 +107,7 @@ export function createMaterials(design: Design): Materials {
     tile: mapped(1.8, tiles(p.tile, 3, 3), 0.35),
     ceiling: solid('#fbfbf8', 1),
     cut: solid('#10333f', 1),
-    wood: mapped(1.4, planks(p.furniture, 5), 0.6),
+    wood: mapped(1, veneer(p.furniture), 0.6),
     white: solid('#f4f4f1', 0.5),
     dark: solid('#2a3134', 0.6),
     fabric: mapped(0.5, speckle(p.fabric, 0.1), 1),
@@ -104,11 +116,11 @@ export function createMaterials(design: Design): Materials {
     metal: solid(p.metal, 0.35, 0.6),
     steel: solid('#c4cbcd', 0.25, 0.8),
     screen: solid('#0f1a1e', 0.15),
-    leaf: solid('#4f8a4b', 0.9),
-    leafLight: solid('#79a95a', 0.9),
+    leaf: solid('#557f50', 0.9),
+    leafLight: solid('#7c9c63', 0.9),
     trunk: solid('#6b4f38', 0.9),
-    grass: mapped(5, speckle('#8db974', 0.13, 16000), 1),
-    lawn: mapped(4, speckle('#6fa65a', 0.14, 16000), 1),
+    grass: mapped(5, speckle('#a3b78d', 0.13, 16000), 1),
+    lawn: mapped(4, speckle('#86a571', 0.14, 16000), 1),
     soil: solid('#6d4f3b', 1),
     paving: mapped(1.6, tiles('#c3c6c1', 4, 5), 0.95),
     asphalt: mapped(3, speckle('#6d777b', 0.08), 1),

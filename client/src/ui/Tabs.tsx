@@ -100,3 +100,79 @@ export function DesignTab({ project }: { project: Project }) {
     </>
   )
 }
+
+type Extra = [feature: string, name: string, phrase: string]
+const YARD: Extra[] = [
+  ['Pool', 'Бассейн', 'бассейн'], ['Parking', 'Парковка', 'парковку'], ['Jacuzzi', 'Джакузи', 'джакузи'], ['Fountain', 'Фонтан', 'фонтан'],
+  ['Gazebo', 'Беседка', 'беседку'], ['Barbecue', 'Мангал', 'мангал'], ['Playground', 'Детская площадка', 'детскую площадку'],
+  ['SportsCourt', 'Спортплощадка', 'спортплощадку'], ['Garden', 'Сад и огород', 'огород'],
+]
+const HOUSE: Extra[] = [
+  ['Garage', 'Гараж', 'гараж'], ['Terrace', 'Терраса', 'террасу'], ['Basement', 'Подвал', 'подвал'], ['Attic', 'Мансарда', 'мансарду'], ['SolarPanels', 'Солнечные панели', 'солнечные панели'],
+]
+const INSIDE: Extra[] = [
+  ['Sauna', 'Сауна', 'сауну'], ['Gym', 'Спортзал', 'спортзал'], ['Cinema', 'Кинозал', 'кинозал'], ['GameRoom', 'Игровая', 'игровую'], ['Office', 'Кабинет', 'кабинет'],
+  ['Library', 'Библиотека', 'библиотеку'], ['GuestRoom', 'Гостевая', 'гостевую'], ['PrayerRoom', 'Молитвенная комната', 'молитвенную комнату'],
+  ['WinterGarden', 'Зимний сад', 'зимний сад'], ['Laundry', 'Постирочная', 'постирочную'], ['Pantry', 'Кладовая', 'кладовую'],
+  ['Fireplace', 'Камин', 'камин'], ['UnderfloorHeating', 'Тёплый пол', 'теплый пол'], ['SmartHome', 'Умный дом', 'умный дом'],
+]
+
+const ROOM_TYPES = new Set(['Sauna', 'Gym', 'Cinema', 'GameRoom', 'Office', 'Library', 'GuestRoom', 'PrayerRoom', 'WinterGarden', 'Laundry', 'Pantry'])
+
+/** Выбор этажа для каждой добавленной комнаты; отправляет ту же фразу, которую можно сказать. */
+function Places({ project, busy, onSubmit }: { project: Project; busy: boolean; onSubmit: (text: string) => void }) {
+  const { levels } = project.building
+  const features = project.brief.features
+  const rooms = INSIDE.filter(([f]) => ROOM_TYPES.has(f) && (features.includes(f) || (f === 'Sauna' && features.includes('YardSauna'))))
+  if (!project.site || rooms.length === 0) return null
+  const floors = levels.filter((l) => l.index >= 0)
+  return (
+    <section className="extras">
+      <h2>Где стоит</h2>
+      <ul className="places">
+        {rooms.map(([feature, name]) => {
+          const inYard = feature === 'Sauna' && features.includes('YardSauna')
+          const level = levels.find((l) => l.rooms.some((r) => r.type === feature))?.index
+          return (
+            <li key={feature}>
+              <label>{name}
+                <select disabled={busy} value={inYard ? 'yard' : level ?? ''} onChange={(e) => onSubmit(`${name.toLowerCase()} ${e.target.value === 'yard' ? 'во дворе' : e.target.value === '-1' ? 'в подвале' : `на ${Number(e.target.value) + 1}-м этаже`}`)}>
+                  {level === undefined && !inYard && <option value="">Не поместилась</option>}
+                  <option value="-1">Подвал</option>
+                  {floors.map((l) => <option key={l.index} value={l.index}>{l.name}</option>)}
+                  {feature === 'Sauna' && <option value="yard">Во дворе</option>}
+                </select>
+              </label>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
+export function AddTab({ project, busy, error, onSubmit }: { project: Project; busy: boolean; error: string | null; onSubmit: (text: string) => void }) {
+  const chosen = project.brief.features
+  const group = (title: string, extras: Extra[]) => (
+    <section className="extras" key={title}>
+      <h2>{title}</h2>
+      <div>
+        {extras.map(([feature, name, phrase]) => {
+          const on = chosen.includes(feature) || (feature === 'Sauna' && chosen.includes('YardSauna'))
+          return <button key={feature} aria-pressed={on} disabled={busy} onClick={() => onSubmit(`${on ? 'убери' : 'добавь'} ${phrase}`)}>{name}</button>
+        })}
+      </div>
+    </section>
+  )
+  return (
+    <>
+      <p className="hint">Нажмите, чтобы добавить, и ещё раз, чтобы убрать. То же самое можно сказать голосом. План и смета пересчитаются.</p>
+      {error && <p className="voice-error" role="alert">{error}</p>}
+      {project.notes.length > 0 && <div className="notes"><ul>{project.notes.map((n) => <li key={n}>{n}</li>)}</ul></div>}
+      <Places project={project} busy={busy} onSubmit={onSubmit} />
+      {project.site && group('Во дворе', YARD)}
+      {project.site && group('К дому', HOUSE)}
+      {group('Внутри', INSIDE)}
+    </>
+  )
+}

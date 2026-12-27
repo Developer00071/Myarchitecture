@@ -20,7 +20,7 @@ export interface Building {
   width: number; depth: number; levelHeight: number; levels: Level[]
   staircase: Staircase | null; roof: 'Flat' | 'Gable' | 'Hip'; livingArea: number
 }
-export interface SiteItem { type: 'Pool' | 'Gazebo' | 'Barbecue' | 'Garden' | 'Playground'; name: string; bounds: Rect }
+export interface SiteItem { type: 'Pool' | 'Gazebo' | 'Barbecue' | 'Garden' | 'Playground' | 'Jacuzzi' | 'Fountain' | 'SportsCourt' | 'Parking' | 'Sauna'; name: string; bounds: Rect }
 export interface Site { sotkas: number; plot: Rect; hasFence: boolean; items: SiteItem[] }
 export interface Palette {
   facade: string; facadeAccent: string; roof: string; frame: string; wall: string; accentWall: string

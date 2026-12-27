@@ -23,7 +23,7 @@ const GROUND = -0.15
 
 export function buildHouse(project: Project): HouseModel {
   const { building, site } = project
-  const materials = createMaterials(project.design)
+  const materials = createMaterials(project.design, building.roof === 'Flat')
   const colliders: Collider[] = []
   const doors: Door[] = []
   const items = furnish(project)
@@ -382,6 +382,8 @@ function drawSite(b: Batch, project: Project, colliders: Collider[]) {
 
   const gates: [number, number][] = [[door - 0.9, door + 0.9]]
   if (garage) gates.push([garage.x + 0.2, garage.right - 0.2])
+  const parking = site!.items.find((i) => i.type === 'Parking')?.bounds
+  if (parking) gates.push([parking.x, parking.right])
   if (site!.hasFence) {
     const section = (x0: number, z0: number, x1: number, z1: number) => {
       const alongX = Math.abs(x1 - x0) > Math.abs(z1 - z0)
@@ -412,6 +414,73 @@ function drawSite(b: Batch, project: Project, colliders: Collider[]) {
         b.box('water', r.x + 0.25, y, r.z + 0.25, r.right - 0.25, y + 0.15, r.bottom - 0.25)
         solid(r.x + 0.1, r.z + 0.1, r.right - 0.1, r.bottom - 0.1)
         break
+      case 'Sauna': {
+        const h = 2.3, t = y + 0.15 + h
+        b.box('concrete', r.x, y, r.z, r.right, y + 0.15, r.bottom)
+        b.box('floor', r.x + 0.1, y + 0.15, r.z + 0.1, r.right - 0.1, t, r.bottom - 0.9)
+        b.box('deck', r.x + 0.1, y + 0.15, r.bottom - 0.9, r.right - 0.1, y + 0.18, r.bottom)
+        for (const x of [r.x + 0.2, r.right - 0.2]) b.block('facadeAccent', x, y + 0.15, r.bottom - 0.12, 0.13, h, 0.13)
+        b.box('dark', cx - 0.45, y + 0.18, r.bottom - 0.91, cx + 0.45, y + 2.15, r.bottom - 0.87)
+        b.box('cityWindow', cx + 0.9, y + 1.05, r.bottom - 0.91, cx + 1.6, y + 1.75, r.bottom - 0.87)
+        const o = 0.3, x0 = r.x - o, x1 = r.right + o, z0 = r.z - o, z1 = r.bottom + o, top = t + r.depth * 0.34
+        b.polygon('roof', [[x0, t, z1], [x1, t, z1], [x1, top, cz], [x0, top, cz]])
+        b.polygon('roof', [[x1, t, z0], [x0, t, z0], [x0, top, cz], [x1, top, cz]])
+        b.polygon('floor', [[x0 + o, t, z0], [x0 + o, t, z1], [x0 + o, top, cz]])
+        b.polygon('floor', [[x1 - o, t, z1], [x1 - o, t, z0], [x1 - o, top, cz]])
+        b.box('facadeAccent', x0, t - 0.06, z0, x1, t, z1)
+        b.block('dark', r.right - 0.9, t + 0.4, r.z + 0.9, 0.22, 1.6, 0.22)
+        solid(r.x + 0.1, r.z + 0.1, r.right - 0.1, r.bottom - 0.9)
+        break
+      }
+      case 'Jacuzzi':
+        b.box('deck', r.x, y, r.z, r.right, y + 0.12, r.bottom)
+        b.cylinder('facadeAccent', cx, y + 0.12, cz, r.width * 0.42, 0.7, r.width * 0.42, 28)
+        b.cylinder('white', cx, y + 0.82, cz, r.width * 0.44, 0.06, r.width * 0.44, 28)
+        b.cylinder('water', cx, y + 0.86, cz, r.width * 0.36, 0.03, r.width * 0.36, 28)
+        solid(r.x + 0.3, r.z + 0.3, r.right - 0.3, r.bottom - 0.3)
+        break
+      case 'Fountain':
+        b.cylinder('concrete', cx, y, cz, r.width * 0.48, 0.42, r.width * 0.48, 28)
+        b.cylinder('water', cx, y + 0.42, cz, r.width * 0.42, 0.02, r.width * 0.42, 28)
+        b.cylinder('concrete', cx, y + 0.4, cz, 0.14, 0.75, 0.1)
+        b.cylinder('concrete', cx, y + 1.1, cz, 0.12, 0.16, r.width * 0.22, 24)
+        b.cylinder('water', cx, y + 1.26, cz, r.width * 0.2, 0.02, r.width * 0.2, 24)
+        b.cylinder('water', cx, y + 1.27, cz, 0.05, 0.75, 0.015, 8)
+        solid(r.x + 0.15, r.z + 0.15, r.right - 0.15, r.bottom - 0.15)
+        break
+      case 'SportsCourt': {
+        b.box('blue', r.x, y - 0.02, r.z, r.right, y + 0.02, r.bottom)
+        const line = (x0: number, z0: number, x1: number, z1: number) => b.box('white', x0, y, z0, x1, y + 0.026, z1)
+        line(r.x + 0.3, r.z + 0.3, r.right - 0.3, r.z + 0.37)
+        line(r.x + 0.3, r.bottom - 0.37, r.right - 0.3, r.bottom - 0.3)
+        for (const x of [r.x + 0.3, cx - 0.035, r.right - 0.37]) line(x, r.z + 0.3, x + 0.07, r.bottom - 0.3)
+        for (const s of [-1, 1]) {
+          const x = s < 0 ? r.x + 0.25 : r.right - 0.25
+          b.block('dark', x, y, cz, 0.12, 3, 0.12)
+          b.block('white', x - s * 0.32, y + 2.5, cz, 0.05, 0.9, 1.4)
+          b.block('red', x - s * 0.58, y + 2.62, cz, 0.42, 0.03, 0.42)
+          solid(x - 0.08, cz - 0.08, x + 0.08, cz + 0.08)
+        }
+        break
+      }
+      case 'Parking': {
+        b.box('paving', r.x, y - 0.02, r.z, r.right, y + 0.02, r.bottom + 0.2)
+        const cars = Math.round(r.width / 2.7)
+        for (let i = 0; i < cars; i++) {
+          const x = r.x + 2.7 * (i + 0.5)
+          if (i % 2 === 0) {
+            b.at(x, y + 0.02, r.z + 0.35, 0, () => drawItem(b, { kind: 'car', level: 0, x, z: 0, rot: 0, w: 1.9, d: 4.4, solid: true }))
+            solid(x - 0.9, r.z + 0.4, x + 0.9, r.z + 4.7)
+          }
+          if (i) b.box('white', r.x + 2.7 * i - 0.04, y, r.z + 0.3, r.x + 2.7 * i + 0.04, y + 0.026, r.bottom)
+        }
+        for (const x of [r.x + 0.1, r.right - 0.1]) for (const z of [r.z + 0.1, r.bottom - 0.3]) {
+          b.block('frame', x, y, z, 0.11, 2.5, 0.11)
+          solid(x - 0.06, z - 0.06, x + 0.06, z + 0.06)
+        }
+        b.box('roof', r.x - 0.1, y + 2.5, r.z - 0.1, r.right + 0.1, y + 2.62, r.bottom - 0.1)
+        break
+      }
       case 'Gazebo': {
         b.box('deck', r.x, y, r.z, r.right, y + 0.14, r.bottom)
         for (const x of [r.x + 0.1, r.right - 0.1]) for (const z of [r.z + 0.1, r.bottom - 0.1]) b.block('facadeAccent', x, y, z, 0.13, 2.5, 0.13)

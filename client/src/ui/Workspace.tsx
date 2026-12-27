@@ -2,14 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { HouseScene, type View } from '../three/HouseScene'
 import type { WalkState } from '../three/WalkControls'
 import type { Project, ProjectResult, Room } from '../types'
-import { DesignTab, EstimateTab, RoomsTab } from './Tabs'
+import { AddTab, DesignTab, EstimateTab, RoomsTab } from './Tabs'
+import { SitePlan } from './SitePlan'
 import { Icon } from './Icon'
 import { Joystick } from './Joystick'
 import { Plan } from './Plan'
 import { VoiceInput } from './VoiceInput'
 
-type Tab = 'plan' | 'rooms' | 'estimate' | 'design'
-const TABS: [Tab, string][] = [['plan', 'План'], ['rooms', 'Комнаты'], ['estimate', 'Смета'], ['design', 'Дизайн']]
+type Tab = 'plan' | 'rooms' | 'estimate' | 'design' | 'add'
+const TABS: [Tab, string][] = [['plan', 'План'], ['rooms', 'Комнаты'], ['estimate', 'Смета'], ['design', 'Дизайн'], ['add', 'Добавить']]
 
 /** «Покажи кухню» ведёт в комнату; всё остальное считается правкой проекта. */
 function roomFromPhrase(text: string, project: Project): Room | null {
@@ -34,6 +35,7 @@ export function Workspace({ result, busy, error, onSubmit, onHome, speaking, onS
   const { project } = result
   const [tab, setTab] = useState<Tab>('plan')
   const [view, setView] = useState<View>('all')
+  const [siteShown, setSiteShown] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const [evening, setEvening] = useState(false)
   const [walk, setWalk] = useState<{ roomId: string | null; stamp: number } | null>(null)
@@ -42,13 +44,14 @@ export function Workspace({ result, busy, error, onSubmit, onHome, speaking, onS
   const marker = useRef<SVGGElement>(null)
   const last = useRef<{ level: number; room: string | null }>({ level: 0, room: null })
 
-  useEffect(() => { setSelected(null); setWalk(null); setView((v) => (v === 'all' || project.building.levels.some((l) => l.index === v) ? v : 'all')) }, [project])
+  useEffect(() => { setSelected(null); setWalk(null); if (!project.site) setSiteShown(false); setView((v) => (v === 'all' || project.building.levels.some((l) => l.index === v) ? v : 'all')) }, [project])
 
   const enter = useCallback((roomId: string | null = null) => setWalk({ roomId, stamp: Date.now() }), [])
   const leave = useCallback(() => setWalk(null), [])
   const pick = useCallback((room: Room) => {
     const level = project.building.levels.find((l) => l.rooms.some((r) => r.id === room.id))!
     setView(level.index)
+    setSiteShown(false)
     setSelected((s) => (s === room.id ? null : room.id))
   }, [project])
 
@@ -95,16 +98,17 @@ export function Workspace({ result, busy, error, onSubmit, onHome, speaking, onS
               {tab === 'plan' && (
                 <>
                   <div className="plan-head">
-                    <h2>{planLevel.name}</h2>
-                    <p>{Math.round(planLevel.rooms.filter((r) => !r.isOutdoor).reduce((s, r) => s + r.area, 0))} м²</p>
+                    <h2>{siteShown ? 'Участок' : planLevel.name}</h2>
+                    <p>{siteShown ? `${project.site!.sotkas.toLocaleString('ru-RU')} сот.` : `${Math.round(planLevel.rooms.filter((r) => !r.isOutdoor).reduce((s, r) => s + r.area, 0))} м²`}</p>
                   </div>
-                  {project.building.levels.length > 1 && (
-                    <div className="chips" role="group" aria-label="Этаж на плане">
-                      {project.building.levels.map((l) => <button key={l.index} aria-pressed={l === planLevel} onClick={() => { setView(l.index); setSelected(null) }}>{l.name}</button>)}
+                  {(project.site || project.building.levels.length > 1) && (
+                    <div className="chips" role="group" aria-label="Что на плане">
+                      {project.site && <button aria-pressed={siteShown} onClick={() => { setSiteShown(true); setView('all'); setSelected(null) }}>Участок</button>}
+                      {project.building.levels.map((l) => <button key={l.index} aria-pressed={!siteShown && l === planLevel} onClick={() => { setSiteShown(false); setView(l.index); setSelected(null) }}>{l.name}</button>)}
                     </div>
                   )}
-                  <Plan project={project} level={planLevel} selected={selected} onPick={pick} />
-                  {selectedRoom
+                  {siteShown ? <SitePlan project={project} /> : <Plan project={project} level={planLevel} selected={selected} onPick={pick} />}
+                  {siteShown ? null : selectedRoom
                     ? <p className="picked"><span>{selectedRoom.name}, {selectedRoom.bounds.width.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} × {selectedRoom.bounds.depth.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} м</span><button className="link" onClick={() => enter(selectedRoom.id)}>Зайти в комнату</button></p>
                     : <p className="hint">Нажмите на комнату, чтобы рассмотреть её или зайти внутрь.</p>}
                   {project.notes.length > 0 && <div className="notes"><h3>Что решили за вас</h3><ul>{project.notes.map((n) => <li key={n}>{n}</li>)}</ul></div>}
@@ -113,6 +117,7 @@ export function Workspace({ result, busy, error, onSubmit, onHome, speaking, onS
               {tab === 'rooms' && <RoomsTab project={project} selected={selected} onPick={pick} onEnter={enter} />}
               {tab === 'estimate' && <EstimateTab project={project} />}
               {tab === 'design' && <DesignTab project={project} />}
+              {tab === 'add' && <AddTab project={project} busy={!!busy} error={error} onSubmit={onSubmit} />}
             </div>
           </aside>
 
@@ -120,7 +125,7 @@ export function Workspace({ result, busy, error, onSubmit, onHome, speaking, onS
             <button className="round only-small" aria-label={panelOpen ? 'Скрыть план и смету' : 'Показать план и смету'} aria-expanded={panelOpen} onClick={() => setPanelOpen(!panelOpen)}><Icon name={panelOpen ? 'close' : 'panel'} /></button>
             <div className="levels" role="group" aria-label="Что показать">
               <button aria-pressed={view === 'all'} onClick={() => { setView('all'); setSelected(null) }}>{project.site ? 'Весь дом' : 'Снаружи'}</button>
-              {project.building.levels.map((l) => <button key={l.index} aria-pressed={view === l.index} onClick={() => { setView(l.index); setSelected(null) }}>{l.name}</button>)}
+              {project.building.levels.map((l) => <button key={l.index} aria-pressed={view === l.index} onClick={() => { setView(l.index); setSiteShown(false); setSelected(null) }}>{l.name}</button>)}
             </div>
             <button className="round" aria-label={evening ? 'Показать днём' : 'Показать вечером'} onClick={() => setEvening(!evening)}><Icon name={evening ? 'sun' : 'moon'} /></button>
           </div>

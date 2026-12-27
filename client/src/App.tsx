@@ -4,7 +4,7 @@ import { readSetting, rememberProject, writeSetting } from './storage'
 import type { ProjectResult } from './types'
 import { Landing } from './ui/Landing'
 import { Workspace } from './ui/Workspace'
-import { speak, stopSpeaking } from './voice'
+import { canSpeak, speak, stopSpeaking } from './voice'
 
 const idFromUrl = () => location.pathname.match(/^\/p\/([0-9a-f-]{36})$/i)?.[1] ?? null
 const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Что-то пошло не так. Повторите ещё раз.')
@@ -66,7 +66,11 @@ export function App() {
   return (
     <Workspace
       result={result} busy={busy} error={error} onSubmit={submit} onHome={goHome}
-      speaking={speaking} onSpeak={() => (speaking ? hush() : say(result.narration))}
+      speaking={speaking} onSpeak={() => {
+        if (speaking) hush()
+        else if (canSpeak()) say(result.narration)
+        else setError('В этом браузере нет русского голоса. Откройте сайт в Chrome или Edge либо добавьте русский язык в настройках речи Windows.')
+      }}
       voiceOn={voiceOn} onToggleVoice={() => { if (voiceOn) hush(); writeSetting('voice', !voiceOn); setVoiceOn(!voiceOn) }}
     />
   )

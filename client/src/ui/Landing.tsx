@@ -27,7 +27,7 @@ export function Landing({ busy, error, onSubmit }: { busy: string | null; error:
     <main className="landing">
       <div className="landing-scene" aria-hidden="true">
         <Suspense fallback={null}>
-          {sample && <HouseScene project={sample.project} view="all" turntable shift={wide ? [0.2, 0.03] : [0, 0]} />}
+          {sample && <HouseScene project={sample.project} view="all" turntable shift={wide ? [0.23, 0.02] : [0, 0]} />}
         </Suspense>
       </div>
       <header className="landing-head"><span className="wordmark">MyArchitecture</span></header>

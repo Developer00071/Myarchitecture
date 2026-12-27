@@ -40,7 +40,7 @@ class RoomLayout {
         const from = (wall.isVertical ? wall.z1 : wall.x1) + o.offset
         const to = from + o.width
         if (o.kind === 'Window') { if (o.sill < 1.3) this.windows[side].push([from, to]); continue }
-        const reach = o.kind === 'GarageGate' ? 0.2 : 0.85
+        const reach = o.kind === 'GarageGate' ? 0.2 : o.kind === 'Passage' ? 0.5 : 0.85
         this.taken.push(
           side === 'back' ? { x0: from, x1: to, z0: this.in.z0, z1: this.in.z0 + reach }
           : side === 'front' ? { x0: from, x1: to, z0: this.in.z1 - reach, z1: this.in.z1 }
@@ -128,10 +128,11 @@ class RoomLayout {
 const every: Side[] = ['back', 'left', 'right', 'front']
 
 function seating(r: RoomLayout, big: boolean, tvSides: Side[] = ['right', 'back', 'left']) {
-  const tv = r.wall('tvUnit', Math.min(2, r.depth - 0.4), 0.42, tvSides, { tall: true, at: 0.7 })
+  const tv = r.wall('tvUnit', big ? 2 : 1.4, 0.42, tvSides, { tall: true, at: 0.7 })
   const facing = tv ? opposite[r.sideOf(tv)] : 'left'
   const at = tv ? (tv.rot === 0 || Math.abs(tv.rot) > 3 ? (tv.x - r.in.x0) / r.width : (tv.z - r.in.z0) / r.depth) : 0.6
-  const sofa = r.wall('sofa', big ? 2.6 : 2, 0.95, [facing, 'front', 'left', 'back', 'right'], { at })
+  const sides: Side[] = [facing, 'front', 'left', 'back', 'right']
+  const sofa = (big ? r.wall('sofa', 2.6, 0.95, sides, { at }) : null) ?? r.wall('sofa', 1.9, 0.9, sides, { at }) ?? r.wall('sofa', 1.5, 0.85, sides, { at })
   if (sofa) {
     r.before(sofa, 'rug', big ? 2.8 : 2, big ? 1.9 : 1.4, 0.15, false)
     if (big) r.before(sofa, 'coffeeTable', 1.1, 0.6, 0.55)
@@ -145,7 +146,7 @@ function furnishRoom(room: Room, level: Level, project: Project): Item[] {
     case 'Living': case 'Lounge': case 'Studio':
       if (room.type === 'Living' && project.brief.features.includes('Fireplace')) r.wall('fireplace', 1.4, 0.45, ['left', 'back', 'right'], { tall: true, at: 0.5 })
       if (room.type === 'Studio') {
-        r.wall('bed', 1.6, 2.1, ['left', 'front', 'back'], { at: 0 })
+        r.wall('bed', area > 18 ? 1.6 : 1.4, 2.05, ['left', 'front', 'back'], { at: 0 })
         r.wall('wardrobe', 1.4, 0.6, every, { tall: true, at: 0 })
       }
       seating(r, area > 17)
@@ -157,7 +158,7 @@ function furnishRoom(room: Room, level: Level, project: Project): Item[] {
     case 'Kitchen': {
       const runs: Side[] = r.width >= r.depth ? ['back', 'left', 'right'] : ['left', 'back', 'right']
       r.wall('fridge', 0.7, 0.68, ['left', 'right', 'back'], { tall: true, at: 0 })
-      for (const length of [3.6, 3, 2.4, 1.8, 1.2]) if (r.wall('counter', length, 0.62, runs, { at: 0, front: 0.6 })) break
+      for (const length of [3.6, 3, 2.4, 1.8, 1.2]) if (r.wall('counter', length, 0.62, runs, { at: 0, front: length > 2 ? 0.6 : 0.3 })) break
       if (!r.free('diningTable', area > 18 ? 2.2 : 1.6, area > 14 ? 1.9 : 1.6, { gap: 0.3, turn: true, x: r.in.x0 + r.width * 0.65 })) r.free('diningTable', 1.1, 1.3, { gap: 0.1, turn: true })
       r.wall('plant', 0.45, 0.45, every, { at: 1 })
       break
@@ -181,7 +182,8 @@ function furnishRoom(room: Room, level: Level, project: Project): Item[] {
       r.free('rug', 1.5, 1.5, { gap: 0.1, solid: false })
       break
     case 'Bathroom': case 'Ensuite':
-      if (!r.wall('tub', 1.65, 0.75, ['back', 'front', 'right', 'left'], { at: 1 })) r.wall('shower', 0.9, 0.9, ['back', 'front', 'right', 'left'], { at: 1, tall: true })
+      if (!r.wall('tub', 1.65, 0.75, ['back', 'front', 'right', 'left'], { at: 1 }))
+        r.wall('shower', 0.9, 0.9, ['back', 'front', 'right', 'left'], { at: 1, tall: true }) ?? r.wall('shower', 0.8, 0.7, every, { at: 1, tall: true })
       r.wall('sink', 0.8, 0.48, ['right', 'left', 'back', 'front'], { at: 0.4, tall: true, front: 0.4 }) ?? r.wall('sink', 0.55, 0.42, every, { tall: true })
       r.wall('toilet', 0.4, 0.68, ['left', 'right', 'back', 'front'], { front: 0.3 }) ?? r.wall('toilet', 0.4, 0.62, every)
       if (area > 9) r.wall('shower', 0.9, 0.9, every, { at: 0, tall: true })
